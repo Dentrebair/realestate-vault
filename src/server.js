@@ -6,6 +6,7 @@ import { ALLOWED_UPDATES, COMMANDS, createBot } from './telegram/bot.js';
 import { createInbox } from './telegram/inbox.js';
 import { startAlertRetry } from './telegram/sales.js';
 import { startReminders } from './telegram/reminders.js';
+import { startFollowups } from './telegram/followups.js';
 import { drain, startRecovery } from './telegram/webhook.js';
 
 function refuse(message) {
@@ -36,6 +37,7 @@ if (isTelegramConfigured && !config.salesDeskChatId) {
 }
 
 if (supabase) startRetention(supabase, config);
+if (config.followupAllowTestLeads && config.followupConsentVersion) console.warn('FOLLOWUP_ALLOW_TEST_LEADS is on: follow-ups can reach test leads that have a real Telegram chat. Turn it off before real customers use the bot.');
 if (config.nodeEnv === 'production' && isTelegramConfigured && (!process.env.BUSINESS_NAME || !process.env.PRIVACY_CONTACT)) {
   console.warn('BUSINESS_NAME and PRIVACY_CONTACT are not set. The privacy notice will not name the business or say how to reach it.');
 }
@@ -51,6 +53,7 @@ if (bot) {
   if (inbox) startRecovery(bot, inbox);
   startAlertRetry({ supabase, api: bot.api, chatId: config.salesDeskChatId });
   startReminders({ supabase, api: bot.api, config });
+  startFollowups({ supabase, api: bot.api, config });
   await bot.init();
   await bot.api.setMyCommands(COMMANDS);
 

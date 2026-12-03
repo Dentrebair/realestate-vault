@@ -7,7 +7,7 @@
   };
   const REFRESH_MS = 5000;
 
-  const state = { me: null, showTests: true, openId: null, openListing: null, timer: null, view: 'leads', listings: [], clockOffset: 0 };
+  const state = { followups: [], followSort: { key: 'next', dir: 1 }, me: null, showTests: true, openId: null, openListing: null, timer: null, view: 'leads', listings: [], clockOffset: 0 };
   const $ = (id) => document.getElementById(id);
 
   function el(tag, attrs = {}, ...children) {
@@ -48,12 +48,24 @@
     return `${Math.floor(seconds / 86400)} d ago`;
   }
 
+  // Times on the board are India time, whatever the viewer's computer says.
+  const IST_TIME = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true });
+  const IST_DATE = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', day: 'numeric', month: 'short', year: 'numeric' });
+  const istTime = (iso) => (iso ? `${IST_TIME.format(new Date(iso))} IST` : '');
+  const istDate = (iso) => (iso ? IST_DATE.format(new Date(iso)) : '');
+
+  const FOLLOWUP_LABELS = { on: 'Follow-ups on', dormant: 'Follow-ups slow', awaiting_time: 'Waiting for a time', paused: 'Follow-ups paused', opted_out: 'Follow-ups stopped', closed: 'Follow-ups ended', not_agreed: 'Not agreed to follow-ups' };
+  const ANGLE_LABELS = { new_inventory: 'a new listing', site_visit_prompt: 'visit times', documents: 'a RERA ID', fixed_template: 'visit hours', price: 'the price', photo: 'a photo', details_rooms: 'room sizes', details_outdoor: 'garden and outdoor space', details_security: 'security', details_utilities: 'water and power', details_pets: 'pets' };
+  const angleLabel = (a) => ANGLE_LABELS[a] ?? (String(a).startsWith('photo_') ? 'a photo' : a);
+  const SEND_STATUS = { dispatched: 'Sent', cancelled_by_interaction: 'Cancelled, they wrote', suppressed: 'Not sent', failed: 'Failed', claimed: 'Sending' };
+
   function notice(message, bad = false) {
     const box = $('notice');
     box.textContent = message;
     box.className = bad ? 'notice bad' : 'notice';
     box.hidden = !message;
-    if (message) setTimeout(() => { if (box.textContent === message) box.hidden = true; }, 4000);
+    // An error stays up longer than a confirmation: it is the one you must not miss.
+    if (message) setTimeout(() => { if (box.textContent === message) box.hidden = true; }, bad ? 9000 : 4000);
   }
 
   // ---- sign in -------------------------------------------------------------------------------
@@ -91,7 +103,7 @@
 
   $('show-tests').addEventListener('change', (event) => {
     state.showTests = event.target.checked;
-    if (state.view === 'knowledge') loadKnowledge(); else if (state.view === 'requests') loadRequests(); else refresh();
+    if (state.view === 'knowledge') loadKnowledge(); else if (state.view === 'requests') loadRequests(); else if (state.view === 'followups') loadFollowups(); else refresh();
   });
 
   // ---- board ---------------------------------------------------------------------------------
@@ -112,7 +124,7 @@
     clearInterval(state.timer);
     state.timer = setInterval(() => {
       if (document.hidden) return;
-      if (state.view === 'requests') loadRequests(); else refresh();
+      if (state.view === 'requests') loadRequests(); else if (state.view === 'followups') loadFollowups(); else refresh();
       if (state.view !== 'knowledge') refreshGapCount();
       if (state.view !== 'requests') refreshRequestCount();
     }, REFRESH_MS);
@@ -155,7 +167,10 @@
         lead.shortlistCount > 0 && el('span', { text: `⭐ ${lead.shortlistCount} saved` }),
         lead.hasPhone && el('span', { text: '📞 number shared' }),
         lead.source && el('span', { text: `from ${lead.source}` }),
-        el('span', { text: timeAgo(lead.lastContactedAt) })));
+        el('span', { text: timeAgo(lead.lastContactedAt) })),
+      lead.followup && lead.followup.state !== 'not_agreed' && el('span', { class: 'card-follow' },
+        el('span', { class: `badge follow ${lead.followup.state}`, text: FOLLOWUP_LABELS[lead.followup.state] }),
+        ['on', 'dormant'].includes(lead.followup.state) && lead.followup.next && el('span', { class: 'muted', text: ` next ${istTime(lead.followup.next)}` })));
   }
 
   function renderDemand(demand) {
@@ -243,6 +258,9 @@
       el('section', { class: 'box' }, el('h3', { text: 'Requirements' }),
         el('dl', { class: 'kv' }, rows.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]))),
 
+      renderBrief(lead),
+      renderFollowupBox(lead, isAdmin),
+
       lead.keyPoints.length > 0 && el('section', { class: 'box' }, el('h3', { text: 'Noted from the chat' }),
         el('ul', {}, lead.keyPoints.map((k) => el('li', { text: k.text })))),
 
@@ -263,6 +281,65 @@
     ].filter(Boolean));
   }
 
+  // What a salesperson wants at a glance. Gathered from what is saved, and it says so.
+  function renderBrief(lead) {
+    const b = lead.brief;
+    const list = (items, none) => (items.length ? el('ul', {}, items.map((t) => el('li', { text: t }))) : el('p', { class: 'muted', text: none }));
+    return el('section', { class: 'box' },
+      el('h3', { text: 'Brief' }),
+      el('h4', { text: 'Signs they may be ready' }), list(b.signals, 'None noted yet.'),
+      el('h4', { text: 'What may stand in the way' }), list(b.objections, 'None noted yet.'),
+      el('p', { class: 'muted', text: b.source }));
+  }
+
+  // Follow-ups for this lead: where they stand, what was sent, what would go next, and a button for a person to take over.
+  function renderFollowupBox(lead, isAdmin) {
+    const f = lead.followups;
+    const facts = [
+      ['Status', FOLLOWUP_LABELS[f.state]],
+      ['Agreed', f.agreedAt ? `${istDate(f.agreedAt)} (${f.agreedVersion})` : 'Has not agreed to follow-ups'],
+      ['Sent', `${f.sent} sent, ${f.answered} answered, ${f.unanswered} unanswered in a row`],
+      ['Next', f.next ? `${istTime(f.next.at)}${f.next.requestedByCustomer ? ' (a time they asked for)' : ''}` : 'None waiting']
+    ];
+
+    const paused = f.state === 'paused';
+    const canPause = ['on', 'dormant', 'awaiting_time'].includes(f.state);
+    const toggle = async (button) => {
+      button.disabled = true;
+      try {
+        await api(`/leads/${encodeURIComponent(lead.id)}/followups`, { method: 'PUT', body: JSON.stringify({ paused: !paused }) });
+        notice(paused ? 'Follow-ups resumed.' : 'Follow-ups paused.');
+        loadDetail(lead.id);
+        refresh();
+      } catch (e) { notice(e.message, true); } finally { button.disabled = false; }
+    };
+    const why = {
+      opted_out: 'They asked us to stop, so only they can turn follow-ups back on (with /followups).',
+      closed: 'Ended after many follow-ups with no reply. They start again if the customer writes, or turns them on with /followups.',
+      not_agreed: 'They have not said yes to follow-ups yet, so none are sent.'
+    }[f.state];
+    let control = null;
+    if (isAdmin && (paused || canPause)) {
+      const button = el('button', { type: 'button', class: paused ? 'primary' : '', text: paused ? 'Resume follow-ups' : 'Pause follow-ups' });
+      button.addEventListener('click', () => toggle(button));
+      control = el('div', {}, button, el('p', { class: 'muted', text: paused ? 'Paused: nothing automated is sent to this customer. The assistant still answers if they write.' : 'Pause when a person is talking to this customer, so no automated message crosses with yours.' }));
+    } else if (why) control = el('p', { class: 'muted', text: why });
+
+    return el('section', { class: 'box' },
+      el('h3', { text: 'Follow-ups' }),
+      el('dl', { class: 'kv' }, facts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })])),
+      control,
+      f.preview && el('div', { class: 'preview' },
+        el('p', { class: 'muted', text: `If one were sent now (${angleLabel(f.preview.angle)}):` }),
+        el('p', { class: 'preview-text', text: f.preview.text })),
+      f.recent.length ? el('div', {},
+        el('h4', { text: 'Recent' }),
+        el('ol', { class: 'timeline' }, f.recent.map((r) => el('li', {},
+          el('span', { text: r.reason === 'postponed' ? 'Postponed, they tapped Remind Me Later' : `${SEND_STATUS[r.status] ?? r.status}${r.angle ? `, about ${angleLabel(r.angle)}` : ''}${r.answered ? ', answered' : ''}${r.reason && r.status !== 'dispatched' ? ` (${r.reason.replace(/_/g, ' ')})` : ''}` }),
+          r.text && el('span', { class: 'preview-text muted', text: r.text }),
+          el('span', { class: 'when', text: istTime(r.at) }))))) : null);
+  }
+
   function renderEvent(e) {
     const who = e.by ?? (e.actor && e.actor !== 'system' ? e.actor : null);
     const property = e.property ? e.property.title : null;
@@ -274,7 +351,10 @@
       site_visit_requested: `Asked to visit ${property ?? 'a property'}${e.alerted ? ' · sales team alerted' : ' · sales team not yet alerted'}`,
       zero_result: `Searched for something we could not fully match: ${e.note ?? ''}`,
       handoff_reminder: `Reminded the team: ${e.note ?? ''}`,
-      handoff_customer_notice: `Told the customer the team has not replied yet (${e.note ?? ''})`
+      handoff_customer_notice: `Told the customer the team has not replied yet (${e.note ?? ''})`,
+      followup_sent: `Sent a follow-up (${e.note ?? ''})`,
+      followups_paused: e.note ?? 'Follow-ups paused',
+      followups_resumed: e.note ?? 'Follow-ups resumed'
     }[e.type] ?? e.type;
     return el('li', {},
       el('span', { text: text }),
@@ -403,6 +483,55 @@
     }) : [el('p', { class: 'muted', text: 'Nothing here. Requests appear when a customer asks to visit, asks for a call back, makes an offer, or asks something the assistant cannot answer.' })]));
   }
 
+  // ---- the Follow-ups tab ----------------------------------------------------------------------------------------
+
+  async function loadFollowups() {
+    try {
+      state.followups = (await api(`/followups?tests=${state.showTests ? '1' : '0'}`)).rows;
+      renderFollowupGrid();
+    } catch (e) {
+      if (e.message !== 'signed out') notice(`Could not load follow-ups: ${e.message}`, true);
+    }
+  }
+
+  const GRID_COLUMNS = [
+    { key: 'name', label: 'Customer' },
+    { key: 'stage', label: 'Stage' },
+    { key: 'state', label: 'Follow-ups' },
+    { key: 'sent', label: 'Sent' },
+    { key: 'answered', label: 'Answered' },
+    { key: 'next', label: 'Next follow-up' },
+    { key: 'lastAngle', label: 'Last was about' }
+  ];
+
+  function renderFollowupGrid() {
+    const needle = $('followup-search').value.trim().toLowerCase();
+    const only = $('followup-filter').value;
+    const { key, dir } = state.followSort;
+    const value = (r) => (key === 'stage' ? LABELS[r.stage] : key === 'state' ? FOLLOWUP_LABELS[r.state] : key === 'lastAngle' ? (r.lastAngle ? angleLabel(r.lastAngle) : '') : r[key]);
+    const rows = state.followups
+      .filter((r) => (only === 'all' || r.state === only) && (!needle || [r.name, r.handle, r.id].filter(Boolean).join(' ').toLowerCase().includes(needle)))
+      .sort((a, b) => {
+        const [x, y] = [value(a), value(b)];
+        if (key === 'next') return (x && y ? String(x).localeCompare(String(y)) * dir : x ? -1 : y ? 1 : 0); // nothing due always last
+        return (typeof x === 'number' ? x - y : String(x ?? '').localeCompare(String(y ?? ''))) * dir;
+      });
+
+    $('followup-summary').textContent = `${rows.length} of ${state.followups.length} lead${state.followups.length === 1 ? '' : 's'}`;
+    $('totals').textContent = $('followup-summary').textContent;
+    const head = GRID_COLUMNS.map((c) => el('th', { scope: 'col', 'aria-sort': c.key === key ? (dir === 1 ? 'ascending' : 'descending') : 'none' },
+      el('button', { type: 'button', class: 'sort', onclick: () => { state.followSort = { key: c.key, dir: c.key === key ? -dir : 1 }; renderFollowupGrid(); }, text: c.label + (c.key === key ? (dir === 1 ? ' ▲' : ' ▼') : '') })));
+    const body = rows.map((r) => el('tr', { class: 'grid-row', tabindex: '0', onclick: () => openDrawer(r.id), onkeydown: (event) => { if (event.key === 'Enter') openDrawer(r.id); } },
+      el('td', {}, r.name, r.isTest && el('span', { class: 'badge test', text: 'TEST' }), el('br'), el('span', { class: 'muted', text: [r.handle && `@${r.handle}`, r.id].filter(Boolean).join(' · ') })),
+      el('td', {}, el('span', { class: 'badge stage', style: `--stage: var(--${r.stage})`, text: LABELS[r.stage] })),
+      el('td', {}, el('span', { class: `badge follow ${r.state}`, text: FOLLOWUP_LABELS[r.state] })),
+      el('td', { text: String(r.sent) }),
+      el('td', { text: String(r.answered) }),
+      el('td', { text: r.next ? istTime(r.next) : '' }),
+      el('td', { text: ANGLE_LABELS[r.lastAngle] ?? '' })));
+    $('followup-table').replaceChildren(el('thead', {}, el('tr', {}, head)), el('tbody', {}, rows.length ? body : [el('tr', {}, el('td', { colspan: String(GRID_COLUMNS.length), class: 'muted', text: 'No leads match.' }))]));
+  }
+
   // ---- listings and their photos ----------------------------------------------------------------
 
   function setView(view) {
@@ -412,12 +541,14 @@
     $('knowledge-view').hidden = view !== 'knowledge';
     $('requests-view').hidden = view !== 'requests';
     $('audit-view').hidden = view !== 'audit';
+    $('followups-view').hidden = view !== 'followups';
     $('tests-toggle').hidden = view === 'listings' || view === 'audit';
-    for (const name of ['leads', 'listings', 'requests', 'knowledge', 'audit']) {
+    for (const name of ['leads', 'followups', 'listings', 'requests', 'knowledge', 'audit']) {
       $(`tab-${name}`).setAttribute('aria-current', view === name ? 'page' : 'false');
     }
     closeDrawer();
     if (view === 'leads') refresh();
+    else if (view === 'followups') loadFollowups();
     else if (view === 'listings') loadListings();
     else if (view === 'audit') loadAudit();
     else if (view === 'requests') loadRequests();
@@ -425,6 +556,9 @@
   }
 
   $('tab-leads').addEventListener('click', () => setView('leads'));
+  $('tab-followups').addEventListener('click', () => setView('followups'));
+  $('followup-search').addEventListener('input', renderFollowupGrid);
+  $('followup-filter').addEventListener('change', renderFollowupGrid);
   $('tab-listings').addEventListener('click', () => setView('listings'));
   $('tab-requests').addEventListener('click', () => setView('requests'));
   $('request-filter').addEventListener('change', loadRequests);
@@ -456,7 +590,8 @@
           p.photoCount > 0
             ? el('span', { class: 'badge photos', text: `${p.photoCount} photo${p.photoCount === 1 ? '' : 's'}` })
             : el('span', { class: 'badge nophoto', text: 'No photos yet' }), ' ',
-          el('span', { class: 'badge off', text: VISIT_LABELS[p.visits] ?? VISIT_LABELS.unset })))
+          el('span', { class: 'badge off', text: VISIT_LABELS[p.visits] ?? VISIT_LABELS.unset }), ' ',
+          el('span', { class: 'badge off', text: p.detailCount ? `${p.detailCount} detail${p.detailCount === 1 ? '' : 's'} added` : 'No details added' })))
     ) : [el('p', { class: 'muted', text: 'No listings match.' })]));
   }
 
@@ -472,7 +607,7 @@
   async function loadPhotoPanel(id) {
     try {
       const data = await api(`/properties/${encodeURIComponent(id)}/photos`);
-      if (state.openListing === id) { renderPhotoPanel(data); loadVisitPanel(id, data.property.title); }
+      if (state.openListing === id) { renderPhotoPanel(data); loadVisitPanel(id, data.property.title).then(() => loadDetailsPanel(id)); }
     } catch (e) {
       if (e.message !== 'signed out') $('drawer').replaceChildren(el('p', { class: 'error', text: e.message }), el('button', { type: 'button', onclick: closeDrawer, text: 'Close' }));
     }
@@ -554,6 +689,96 @@
       isAdmin ? el('p', {}, el('button', { type: 'button', onclick: save, text: 'Save visit times' })) : el('p', { class: 'muted', text: 'Your account can view these but not change them.' }));
     $('drawer').append(box);
     sync();
+  }
+
+  // ---- details staff add to a listing ----------------------------------------------------------------------
+  // What the assistant can tell customers beyond the listing text: room sizes, garden, pets, water, security.
+  async function loadDetailsPanel(id) {
+    try {
+      const data = await api(`/properties/${encodeURIComponent(id)}/details`);
+      if (state.openListing === id) renderDetailsPanel(id, data);
+    } catch (e) {
+      if (e.message !== 'signed out') $('drawer').append(el('p', { class: 'error', text: `Could not load details: ${e.message}` }));
+    }
+  }
+
+  const shownValue = (value) => (value === true ? 'Yes' : value === false ? 'No' : String(value));
+
+  function renderDetailsPanel(id, data) {
+    $('details-box')?.remove();
+    const isAdmin = state.me?.role === 'admin';
+    const inputs = new Map();
+
+    const groups = data.groups.map((group) => el('fieldset', { class: 'detail-group' },
+      el('legend', { text: group.label }),
+      group.fields.map((field) => {
+        const staff = data.details[field.key];
+        const fromListing = data.listing[field.key];
+        const hasListingValue = fromListing !== undefined;
+        const placeholder = hasListingValue ? `From the listing: ${shownValue(fromListing)}` : null;
+        let input;
+        if (field.type === 'yesno') {
+          input = el('select', { 'aria-label': field.label, disabled: !isAdmin },
+            el('option', { value: '', text: placeholder ?? 'Not set' }), el('option', { value: 'yes', text: 'Yes' }), el('option', { value: 'no', text: 'No' }));
+          input.value = staff === true ? 'yes' : staff === false ? 'no' : '';
+        } else {
+          input = el('input', {
+            type: field.type === 'number' ? 'number' : 'text',
+            ...(field.type === 'number' ? { min: '0', step: 'any' } : { maxlength: '200' }),
+            placeholder: placeholder ?? field.hint ?? '',
+            'aria-label': field.label,
+            value: staff === undefined ? '' : String(staff),
+            disabled: !isAdmin
+          });
+        }
+
+        // Where the listing gives a value, staff can say it is wrong or unknown: the assistant then treats the field as missing.
+        let hide = null;
+        if (hasListingValue) {
+          const setLabel = (text) => (field.type === 'yesno' ? (input.options[0].textContent = text) : input.setAttribute('placeholder', text));
+          const apply = () => {
+            if (hide.checked) { input.value = ''; input.disabled = true; setLabel('Treated as missing'); }
+            else { input.disabled = !isAdmin; setLabel(placeholder); }
+          };
+          hide = el('input', { type: 'checkbox', 'aria-label': `Treat ${field.label} as missing`, disabled: !isAdmin, checked: data.hidden.includes(field.key) });
+          hide.addEventListener('change', apply);
+          if (hide.checked) apply();
+        }
+        inputs.set(field.key, { field, input, hide });
+        return el('label', { class: 'detail-field' }, el('span', { text: field.unit ? `${field.label} (${field.unit})` : field.label }), input,
+          hide ? el('span', { class: 'detail-hide' }, hide, ' Treat as missing (the listing is wrong or unknown)') : null);
+      })));
+
+    // Every field is sent: a blank one clears what staff had set (and the listing's own value shows through again), and a ticked
+    // "treat as missing" is also sent in the hidden list, so the assistant ignores the listing's value.
+    const collect = () => {
+      const details = {};
+      const hidden = [];
+      for (const [key, { field, input, hide }] of inputs) {
+        if (hide?.checked) { hidden.push(key); details[key] = null; continue; }
+        const value = input.value.trim();
+        details[key] = value === '' ? null : field.type === 'yesno' ? value === 'yes' : value;
+      }
+      // A field hidden while the listing has no value for it has no checkbox: keep it hidden, so a value that appears later is still ignored.
+      for (const key of data.hidden) if (!hidden.includes(key) && !inputs.get(key)?.hide) hidden.push(key);
+      return { details, hidden };
+    };
+    const save = async () => {
+      try {
+        const saved = await api(`/properties/${encodeURIComponent(id)}/details`, { method: 'PUT', body: JSON.stringify(collect()) });
+        notice('Details saved.');
+        loadListings();
+        renderDetailsPanel(id, saved);
+      } catch (e) { if (e.message !== 'signed out') notice(e.message, true); }
+    };
+
+    const box = el('section', { class: 'box', id: 'details-box' },
+      el('h3', { text: 'Details' }),
+      el('p', { class: 'muted', text: 'What the assistant can tell customers about this property beyond its listing. Anything left blank counts as missing: if a customer asks, the assistant says so and the question goes to the Knowledge tab for an answer. A value set here overrides what the listing says, and where the listing gives a value you can tick Treat as missing if it is wrong or unknown.' }),
+      groups,
+      data.updatedBy ? el('p', { class: 'muted', text: `Last changed by ${data.updatedBy}.` }) : null,
+      isAdmin ? el('p', {}, el('button', { type: 'button', onclick: save, text: 'Save details' })) : el('p', { class: 'muted', text: 'Your account can view these but not change them.' }));
+    $('drawer').append(box);
   }
 
   // Shrink to at most 1600 px and re-encode. Keeps uploads small, and drops the location data phones put in photos.

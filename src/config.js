@@ -45,6 +45,23 @@ const configSchema = z.object({
   requestReplyMinutes: z.coerce.number().int().positive().default(120),
   // After this many hours without a reply the customer is told, once, that the team has not replied yet.
   holdingNoticeHours: z.coerce.number().positive().default(24),
+  // Follow-ups. Nothing automated is sent to a customer until they have agreed to this notice version, so it is off until it is set.
+  followupConsentVersion: z.string().min(1).optional(),
+  // Cadence: a follow-up this many hours after the customer's last message (or the previous follow-up): daily. After `dormantAfter` in a
+  // row go unanswered (14, so two weeks of daily ones) the lead is moved to a slow cadence, one every `dormantDays` days (weekly);
+  // after `closeAfter` (24, about 12 weeks in all) the sequence stops.
+  followupIntervalHours: z.coerce.number().positive().default(24),
+  // For trying follow-ups on your own account, which is flagged as a test lead. Never applies to the made-up test: leads.
+  followupAllowTestLeads: z.boolean().default(false),
+  // An ordinary follow-up more than this many hours overdue (the bot was down) is pushed one interval on instead of sent late.
+  followupStaleHours: z.coerce.number().positive().default(72),
+  // Remind Me Later pushes the next follow-up this many hours out.
+  followupLaterHours: z.coerce.number().positive().default(48),
+  followupDormantAfter: z.coerce.number().int().positive().default(14),
+  followupDormantDays: z.coerce.number().positive().default(7),
+  followupCloseAfter: z.coerce.number().int().positive().default(24),
+  // After the team replies to a customer, automated follow-ups stay off for this many hours.
+  followupTeamQuietHours: z.coerce.number().positive().default(24),
   // Privacy. The notice names the business and says how to reach it; retention is how long data is kept.
   businessName: z.string().min(1).default('our property team'),
   privacyContact: z.string().min(1).optional(),
@@ -103,6 +120,15 @@ const parsed = configSchema.safeParse({
   requestReplyMinutes: blank(process.env.REQUEST_REPLY_MINUTES),
   holdingNoticeHours: blank(process.env.HOLDING_NOTICE_HOURS),
   teamConfirmLine: blank(process.env.TEAM_CONFIRM_LINE),
+  followupConsentVersion: blank(process.env.FOLLOWUP_CONSENT_VERSION),
+  followupTeamQuietHours: blank(process.env.FOLLOWUP_TEAM_QUIET_HOURS),
+  followupIntervalHours: blank(process.env.FOLLOWUP_INTERVAL_HOURS),
+  followupAllowTestLeads: blank(process.env.FOLLOWUP_ALLOW_TEST_LEADS) === 'true',
+  followupStaleHours: blank(process.env.FOLLOWUP_STALE_HOURS),
+  followupLaterHours: blank(process.env.FOLLOWUP_LATER_HOURS),
+  followupDormantAfter: blank(process.env.FOLLOWUP_DORMANT_AFTER),
+  followupDormantDays: blank(process.env.FOLLOWUP_DORMANT_DAYS),
+  followupCloseAfter: blank(process.env.FOLLOWUP_CLOSE_AFTER),
   businessName: blank(process.env.BUSINESS_NAME),
   privacyContact: blank(process.env.PRIVACY_CONTACT),
   requireConsent: blank(process.env.REQUIRE_CONSENT) === undefined ? true : process.env.REQUIRE_CONSENT !== 'false',

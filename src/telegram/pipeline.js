@@ -21,8 +21,19 @@ import { customerIdOf, ensureLead } from './lead.js';
 import { raiseHandoff, relayCustomer } from './handoff.js';
 import { failureAlert, notifySales } from './sales.js';
 import { scopeOf } from './scope.js';
+import { startFollowupTurn } from './followupTurn.js';
 
 export async function handleText(ctx, deps) {
+  const turn = startFollowupTurn({ supabase: deps.supabase, config: deps.config, now: deps.now, customerId: customerIdOf(ctx.from) });
+  await turn.begin();
+  try {
+    await processText(ctx, deps, turn);
+  } finally {
+    await turn.end(ctx);
+  }
+}
+
+async function processText(ctx, deps, turn) {
   const { supabase, api, config } = deps;
   const text = ctx.message.text.trim();
   const chatId = ctx.chat.id;
@@ -70,10 +81,13 @@ export async function handleText(ctx, deps) {
   // Is the customer negotiating, and did they make an offer? The model decides; code then enforces what follows.
   // The two model reads of the message run side by side, so the customer waits for one, not two.
   const shownNow = lead.botState?.shown ?? [];
-  const [judged, route] = await Promise.all([
+  const [judged, route, timing] = await Promise.all([
     judgeNegotiation({ text, shown: shownNow, deps: deps.agent }),
-    routeMessage({ text, shown: shownNow, deps: deps.agent })
+    routeMessage({ text, shown: shownNow, deps: deps.agent }),
+    turn.read(text, deps)
   ]);
+  // Stopping, "later today" and a plain time are answered with fixed wording, and nothing else runs.
+  if (await turn.handle(ctx, { text, intent: timing, lead, deps })) return;
   // The customer answers something the team wrote: the team sees it on the same thread. The bot carries on as normal.
   const relayed = await relayCustomer({ deps, lead, text }).catch((error) => {
     log('relay_failed', { customerId, error: error.message }, 'error');
@@ -89,7 +103,7 @@ export async function handleText(ctx, deps) {
 
     // Price is the team's to decide, so they are told, with the offer if there was one.
     if (shownNow.length) {
-      const ref = referenced(text, shownNow);
+      const ref = referenced(text, shownNow, lead.botState?.focus);
       const property = ref.property ?? (shownNow.length === 1 ? shownNow[0] : null);
       const summary = judged.offer
         ? `Offered ${formatInr(judged.offer)}${property ? ` for ${property.title} (listed ${property.priceDisplay})` : ''}`
@@ -160,7 +174,7 @@ export async function handleText(ctx, deps) {
             saved: (lead.shortlistedPropertyIds ?? []).includes(found.row.property_id),
             photos
           });
-          await setBotState(supabase, customerId, { shown: rememberShown([{ ...found.view, photoCount: photos.length }]) });
+          await setBotState(supabase, customerId, { shown: rememberShown([{ ...found.view, photoCount: photos.length }]), focus: { id: found.view.id, title: found.view.title, location: found.view.location, priceDisplay: found.view.priceDisplay } });
         }
       }
       if (answered.visitFor) {

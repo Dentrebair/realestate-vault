@@ -98,6 +98,14 @@ In Telegram, a listing with photos is sent as its first photo with the property 
 buttons, ◀ 2/5 ▶, swaps the picture in place, so the card works as a carousel. Listings without photos stay as text cards.
 If Telegram cannot fetch a photo, the card is sent as text instead. Photos are public links, because customers see them.
 
+### Listing details
+
+Beyond what a listing's own text says, the assistant can answer about room sizes, a garden, terrace or balcony, water and power, security, pets and a few other details. Staff set these on the board: **Listings**, open a listing, **Details**. A blank field counts as missing: if a customer asks, the assistant says so, saves the question for the **Knowledge** tab, and tells the team.
+
+- They are stored in the `property_details` table (run [sql/010_property_details.sql](sql/010_property_details.sql)): one row per listing, with the details as JSON. They are laid over the listing's own `metadata` when the assistant reads it, and staff win where both give a value. They live outside `properties`, so re-running whatever fills that table cannot erase them. Before 010 is run, everything works as before with no staff details.
+- **The field names are an agreement.** The assistant reads exactly the names in [src/propertyFields.js](src/propertyFields.js) (`living_room_size`, `garden`, `pets_allowed`, ...). Whatever fills `metadata` or the table, including an ingestion step, must use those names, or the detail will look missing. A test checks that every name in that list is read by a question topic.
+- `npm run sample:details` adds invented sample details and area notes for demos (dry run by default; `--apply` writes, `--move` relocates sample details written into `properties.metadata`, `--remove` takes them back). Have the owner check them before real customers see them.
+
 ## Staying truthful
 
 Every factual statement the assistant makes must trace to its context: the listing data, what the customer said, their

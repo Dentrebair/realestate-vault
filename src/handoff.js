@@ -168,6 +168,20 @@ export async function awaitingCustomer(supabase, customerId) {
   return data?.length ? toHandoff(data[0]) : null;
 }
 
+// Does the team owe this customer an answer? True only while a request is waiting for the team, not after the team has replied.
+export async function teamOwesAnswer(supabase, customerId) {
+  const { data, error } = await supabase.from('handoffs').select('id').eq('customer_id', customerId).eq('status', 'open').limit(1);
+  if (error) return failed(error, 'find request waiting for the team') ?? false;
+  return data.length > 0;
+}
+
+// Is the team handling a request for this customer right now?
+export async function hasOpenRequest(supabase, customerId) {
+  const { data, error } = await supabase.from('handoffs').select('id').eq('customer_id', customerId).in('status', OPEN).limit(1);
+  if (error) return failed(error, 'find open request') ?? false;
+  return data.length > 0;
+}
+
 export async function setStatus(supabase, id, status, by = null) {
   const patch = { status, updated_at: now(), ...(status === 'resolved' ? { resolved_at: now(), resolved_by: by } : { resolved_at: null, resolved_by: null }) };
   const { data, error } = await supabase.from('handoffs').update(patch).eq('id', id).select('*');

@@ -85,9 +85,12 @@ function highlightsFor(category, meta) {
   return out;
 }
 
+// Words that are written in capitals: "cctv" is "CCTV", "rera_id" is "RERA id".
+const ACRONYMS = new Set(['cctv', 'eb', 'rera', 'cmda', 'fsi', 'noc', 'ht', 'dg', 'sidco', 'eot', 'roi', 'ac']);
+
 export function humanize(key) {
-  const words = key.replace(/_(sqft|ft|meters|percentage|lakhs|kva|acres|cents)$/, '').replace(/_/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  const words = key.replace(/_(sqft|ft|meters|percentage|lakhs|kva|acres|cents)$/, '').split('_');
+  return words.map((w, i) => (ACRONYMS.has(w) ? w.toUpperCase() : i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' ');
 }
 
 export function formatValue(key, value) {

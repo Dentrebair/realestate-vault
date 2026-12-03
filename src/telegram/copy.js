@@ -17,7 +17,7 @@ export const NON_TEXT = 'I can read text messages for now. Please type what you 
 
 export const HELP =
   'Tell me what you are looking for, for example "3BHK in OMR under 1.5 crore" or "shop in Mylapore".\n\n' +
-  '/saved shows your shortlist\n/reset starts everything again from the beginning\n\n' +
+  '/saved shows your shortlist\n/followups turns follow-up messages on or off\n/reset starts everything again from the beginning\n\n' +
   'Listings are indicative and subject to verification by our team.';
 
 export const RESET_DONE = 'Done. I have cleared our conversation and we are starting fresh. Your saved preferences and shortlist are kept.';
@@ -69,3 +69,32 @@ export function photosAnswer(items) {
 // "yes, Saturday works" refers to, and may repeat what the team said.
 export const TEAM_PREFIX = 'Message from our team: ';
 export const TEAM_ACK = 'Thanks, I have passed that to our team. They will confirm here.';
+
+// Follow-ups: fixed wording, because what we promise about timing and stopping must be exact.
+export const FOLLOWUP_CLARIFY = 'Understood! What time today works best for you?';
+export const FOLLOWUP_ASK_WHEN = 'Sure. What day and time would you like me to message you?';
+// A time asked for by someone the team is already working with is passed to the team, and the customer is told so.
+export const followupPassedToTeam = (when) => `Noted. Our team is already in touch about your request, so I have passed on that you would like to hear from them on ${when}. They will contact you here.`;
+export const FOLLOWUP_NOT_ON = 'I can message you at a time you choose once follow-ups are on. Send /followups to turn them on, and then tell me the time again.';
+export const FOLLOWUP_NEED_REQUIREMENTS = 'Happy to follow up. First tell me what you are looking for, such as "3BHK in OMR under 1.5 crore", and then tell me the time again.';
+export const FOLLOWUP_SWITCHED_OFF = 'Follow-ups are switched off for you, so I will not send messages at a set time. Send /followups if you would like to turn them back on.';
+export const FOLLOWUP_OPTED_OUT = 'Understood. I will not send you any more follow-up messages. If you want to look at properties again, just message me.';
+export const followupNoted = (when) => `Noted. I will message you on ${when}.`;
+export const NO_LONGER_AVAILABLE = 'That is no longer available.';
+export const followupAsk = (config) =>
+  `Would you like me to follow up with new matching properties and visit times? I will message you at most once a day, ${config.businessHours}, and you can stop any time by typing stop.`;
+export const FOLLOWUP_AGREED = 'Thanks. I will follow up with matching properties and visit times. Type stop any time to end this.';
+
+export const FOLLOWUPS_UNAVAILABLE = 'Follow-ups are not available right now.';
+
+// What /followups says, for each situation a customer can be in. `next` is the time of the next one, already written out.
+export function followupStatus(kind, { next = null, config }) {
+  const terms = `I will message you at most once a day, ${config.businessHours}, and you can stop any time by typing stop.`;
+  if (kind === 'on' || kind === 'dormant') {
+    const slow = kind === 'dormant' ? ` Because earlier ones went unanswered, I now message you only about every ${Math.round(config.followupDormantDays)} days.` : '';
+    return `Follow-ups are on. I message you at most once a day, ${config.businessHours}.${slow}${next ? `\n\nNext follow-up: ${next}` : ''}\n\nYou can stop any time by typing stop.`;
+  }
+  if (kind === 'closed') return 'Follow-ups were paused because earlier ones went unanswered. Would you like to turn them back on?';
+  if (kind === 'off') return 'Follow-ups are off. Would you like me to follow up with new matching properties and visit times? ' + terms;
+  return `Follow-ups are not turned on. Would you like me to follow up with new matching properties and visit times? ${terms}`;
+}

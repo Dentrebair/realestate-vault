@@ -74,6 +74,24 @@ export function browseKeyboard() {
     .text('🏭 Industrial', 'action:browse:industrial');
 }
 
+// The buttons under a follow-up. Book Site Visit is only there when the message is about a property that can be visited.
+export function followupKeyboard({ propertyId, gallery = false } = {}) {
+  const keyboard = new InlineKeyboard();
+  if (propertyId) keyboard.text('📅 Book Site Visit', `action:visit:${propertyId}`).row();
+  if (propertyId && gallery) keyboard.text('🖼 View Gallery', `action:gal:${propertyId}`).row();
+  return keyboard.text('⏰ Remind Me Later', 'action:fu_later').row().text('❌ Not Looking Anymore', 'action:fu_stop');
+}
+
+// The one-time question before any follow-up is sent.
+export function followupConsentKeyboard() {
+  return new InlineKeyboard().text('✅ Yes, follow up', 'action:fu_yes').text('No thanks', 'action:fu_no');
+}
+
+// The button under /followups: turn them off when they are on, on when they are not.
+export function followupSettingKeyboard(on) {
+  return on ? new InlineKeyboard().text('🔕 Turn off follow-ups', 'action:fu_no') : new InlineKeyboard().text('🔔 Turn on follow-ups', 'action:fu_yes');
+}
+
 // A single confirmation prompt, used when the Lead says they want to visit.
 export function visitPrompt(view) {
   return {

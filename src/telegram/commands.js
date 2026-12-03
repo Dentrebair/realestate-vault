@@ -1,12 +1,13 @@
 // Slash commands and the messages that are not plain text.
 import { setBotState, setStage, upsertLeadMemory } from '../leadMemory.js';
 import { getProperty } from '../propertySearch.js';
-import { browseKeyboard } from './cards.js';
+import { browseKeyboard, followupSettingKeyboard } from './cards.js';
 import { loadPhotos } from '../photos.js';
 import { sendCard } from './present.js';
 import { describeCustomerData } from '../privacy.js';
 import { FORGET_ASK, consentPrompt, forgetKeyboard, needsConsent, privacyNotice } from './consent.js';
-import { HELP, NO_SAVED, PHONE_THANKS, RESET_DONE, welcome } from './copy.js';
+import { FOLLOWUPS_UNAVAILABLE, HELP, NO_SAVED, PHONE_THANKS, RESET_DONE, followupStatus, welcome } from './copy.js';
+import { followupsEnabled, whenText } from './followupTurn.js';
 import { clearHistory } from './history.js';
 import { customerIdOf, ensureLead } from './lead.js';
 import { notifySales } from './sales.js';
@@ -37,7 +38,28 @@ export async function mydata(ctx, deps) {
   if (needsConsent(lead, deps.config)) {
     return ctx.reply('You have not agreed to the privacy notice yet, so we hold only your Telegram id and nothing else.');
   }
-  await ctx.reply(`What we hold about you:\n\n${await describeCustomerData(deps.supabase, lead)}\n\nSend /forget to delete it all.`);
+  await ctx.reply(`What we hold about you:\n\n${await describeCustomerData(deps.supabase, lead, { followups: Boolean(deps.config.followupConsentVersion) })}\n\nSend /forget to delete it all.`);
+}
+
+// Whether follow-ups are on, when the next one is due, and a button to change it. They can always turn them on or off here.
+export async function followups(ctx, deps) {
+  const { supabase, config } = deps;
+  const lead = await ensureLead(supabase, ctx.from, { config });
+  if (needsConsent(lead, config)) return askConsent(ctx, deps);
+  if (!followupsEnabled(config)) return ctx.reply(FOLLOWUPS_UNAVAILABLE);
+
+  const { data: row, error } = await supabase.from('customer_leads').select('followup_state,followup_consent_version').eq('customer_id', lead.customerId).maybeSingle();
+  if (error) throw error;
+  const { data: pending } = await supabase.from('lead_followups').select('scheduled_for').eq('customer_id', lead.customerId).eq('status', 'pending').order('scheduled_for', { ascending: true }).limit(1);
+
+  const agreed = row?.followup_consent_version === config.followupConsentVersion;
+  const kind = row?.followup_state === 'opted_out' ? 'off'
+    : !agreed ? 'unset'
+    : row?.followup_state === 'closed_unresponsive' ? 'closed'
+    : row?.followup_state === 'dormant' ? 'dormant'
+    : 'on';
+  const next = pending?.length ? whenText(pending[0], config) : null;
+  await ctx.reply(followupStatus(kind, { next, config }), { reply_markup: followupSettingKeyboard(kind === 'on' || kind === 'dormant') });
 }
 
 export async function forget(ctx) {
@@ -53,7 +75,7 @@ export async function reset(ctx, deps) {
   const lead = await ensureLead(deps.supabase, ctx.from, { config: deps.config });
   if (needsConsent(lead, deps.config)) return askConsent(ctx, deps);
   await clearHistory(deps.supabase, customerId);
-  await setBotState(deps.supabase, customerId, { shown: [], lastSearch: null, scope: 'on_topic' });
+  await setBotState(deps.supabase, customerId, { shown: [], focus: null, lastSearch: null, scope: 'on_topic' });
   // Starting over puts the Lead back at the first stage. The earlier stages stay in their history.
   await setStage(deps.supabase, customerId, 'initiated', { actor: 'restart', reason: 'customer started over' });
   await ctx.reply(RESET_DONE);

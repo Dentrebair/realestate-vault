@@ -26,6 +26,7 @@
       </div>
       <nav class="tabs" aria-label="Sections">
         <button id="tab-leads" type="button" aria-current="page">Leads</button>
+        <button id="tab-followups" type="button">Follow-ups</button>
         <button id="tab-listings" type="button">Listings</button>
         <button id="tab-requests" type="button" hidden>Requests <span id="request-count" class="pill" hidden></span></button>
         <button id="tab-knowledge" type="button">Knowledge <span id="gap-count" class="pill" hidden></span></button>
@@ -48,6 +49,30 @@
         <ol id="demand-list" class="demand-list"></ol>
       </section>
     </div>
+
+    <section id="followups-view" class="listings" hidden>
+      <div class="listings-head">
+        <div>
+          <h2>Follow-ups</h2>
+          <p class="muted">Every lead, where they stand with follow-ups, how many were sent and answered, and when the next one is due (India time). Click a lead to see what was sent, what would go next, and to pause follow-ups.</p>
+        </div>
+        <div class="followup-tools">
+          <input id="followup-search" type="search" placeholder="Search by name, handle or id" aria-label="Search leads">
+          <select id="followup-filter" aria-label="Show leads with">
+            <option value="all">All leads</option>
+            <option value="on">Follow-ups on</option>
+            <option value="dormant">Follow-ups slow</option>
+            <option value="awaiting_time">Waiting for a time</option>
+            <option value="paused">Paused</option>
+            <option value="opted_out">Stopped</option>
+            <option value="closed">Ended</option>
+            <option value="not_agreed">Not agreed</option>
+          </select>
+        </div>
+      </div>
+      <p id="followup-summary" class="muted" role="status"></p>
+      <div class="grid-wrap"><table id="followup-table" class="grid"></table></div>
+    </section>
 
     <section id="listings-view" class="listings" hidden>
       <div class="listings-head">

@@ -34,7 +34,7 @@ export function createDeps(overrides = {}) {
 
 export async function runAgentTurn({ deps, supabase, api, chatId, lead, history, text }) {
   const customerId = lead.customerId;
-  const state = { shown: lead.botState?.shown ?? [], toolOutputs: [], unavailable: [], visitPromptSent: false, visitAlready: false, narration: null, sendCards: null };
+  const state = { shown: lead.botState?.shown ?? [], focus: lead.botState?.focus ?? null, toolOutputs: [], unavailable: [], visitPromptSent: false, visitAlready: false, narration: null, sendCards: null };
 
   const record = (output) => {
     state.toolOutputs.push(JSON.stringify(output));
@@ -67,11 +67,14 @@ export async function runAgentTurn({ deps, supabase, api, chatId, lead, history,
         propertyId: z.string().optional()
       }),
       execute: async (input) => {
-        const id = resolveId(input, state.shown);
+        const id = resolveId(input, state.shown, state.focus);
         if (!id) return record({ error: 'No such property in the last results. Run search_properties.' });
         const found = await getProperty(supabase, id);
         if (!found) return record({ error: 'That property is no longer listed.' });
         const { view } = found;
+        // This is now the property being discussed, so "I want to visit" or "is it available" means this one.
+        state.focus = { id: view.id, title: view.title, location: view.location, priceDisplay: view.priceDisplay };
+        await setBotState(supabase, customerId, { focus: state.focus }).catch((error) => console.error('Could not remember the property:', error.message));
         const photos = (await loadPhotos(supabase, [id]).catch(() => new Map())).get(id) ?? [];
         return record({
           id: view.id, title: view.title, location: view.location, category: view.category,
@@ -131,7 +134,7 @@ export async function runAgentTurn({ deps, supabase, api, chatId, lead, history,
         propertyId: z.string().optional()
       }),
       execute: async (input) => {
-        const id = resolveId(input, state.shown);
+        const id = resolveId(input, state.shown, state.focus);
         const found = id ? await getProperty(supabase, id) : null;
         if (!found || !['available', 'under_construction'].includes(found.row.status)) {
           return record({ sent: false, problem: 'That property is not available. Run search_properties first.' });
@@ -191,7 +194,7 @@ export async function runAgentTurn({ deps, supabase, api, chatId, lead, history,
   }
 
   // The model sometimes says "tap the Confirm button" without having sent one. Make it send one.
-  if (!state.visitPromptSent && !state.visitAlready && claimsVisitButton(result.text) && state.shown.length) {
+  if (!state.visitPromptSent && !state.visitAlready && claimsVisitButton(result.text) && (state.shown.length || state.focus)) {
     result = await run({
       prepareStep: ({ stepNumber }) =>
         stepNumber === 0 ? { toolChoice: { type: 'tool', toolName: 'request_site_visit' } } : {}
@@ -420,8 +423,10 @@ async function searchTool({ input, supabase, api, chatId, lead, state }) {
   state.narration = narrateSearch(result);
 
   const { customerId: _omit, offset: _offset, limit: _limit, excludeIds: _skip, ...remembered } = filters;
+  state.focus = state.shown.length === 1 ? state.shown[0] : null;
   await setBotState(supabase, lead.customerId, {
     shown: state.shown,
+    focus: state.focus,
     lastSearch: { filters: remembered, nextOffset: result.nextOffset }
   });
   if (views.length) {
@@ -517,10 +522,11 @@ function leadBudgets(lead) {
   return { min: lead.budgetMin ? `₹${lead.budgetMin}` : '', max: lead.budgetMax ? `₹${lead.budgetMax}` : '' };
 }
 
-function resolveId({ position, propertyId }, shown) {
+// Which property does a tool call mean? One named by id or position; otherwise the one being discussed.
+function resolveId({ position, propertyId }, shown, focus = null) {
   if (propertyId && shown.some((s) => s.id === propertyId)) return propertyId;
   if (position) return shown[position - 1]?.id ?? null;
-  return propertyId ?? null;
+  return propertyId ?? focus?.id ?? null;
 }
 
 function withoutNulls(object) {

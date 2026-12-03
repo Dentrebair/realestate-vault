@@ -415,3 +415,12 @@ Commands (after P0):
 | 2026-10-06 | Tests run on every push (GitHub Action); readiness page `/health/ready`; uptime check prepared and deferred to client rollout; visit request with nothing on screen asks which property. |
 | 2026-10-06 | Alert throttling deferred to the next phase. |
 | 2026-10-07 | Site visit times per listing (sprint 4); a time answer to the team no longer opens a button for another card; a property already requested is not offered again. |
+| 2026-10-08 | Listing details: room sizes, garden, utilities, security, pets; staff set them in a `property_details` table from the board's Listings tab and they are laid over listing metadata; sample details and area notes for demos. |
+
+## Follow-up rules (current)
+
+- Who: customers in `interested`, `negotiating` or `site_visit_ready` who agreed to follow-ups, about the properties they enquired about or shortlisted.
+- When: at the time the customer asks for (worked out by code, never by the model); otherwise once a day in business hours.
+- How long: daily for the first 14 follow-ups, then weekly, ending after 24 (about day 84). Stops at once on opt-out; a customer who writes again, or taps Yes, starts over.
+- What: each message carries one verified fact (visit windows, RERA ID, rooms, garden, security, water and power, pets, a new listing, the price), rotating across their properties. A fact is not repeated for 14 days; when nothing new is left the day is skipped, not counted.
+- Team: if a request is open the team owes an answer, so follow-ups wait until the team has replied and the customer has gone quiet. Run `sql/012_followup_angles.sql` once.

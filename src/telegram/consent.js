@@ -21,6 +21,9 @@ export function privacyNotice(config) {
     ``,
     `How long: your messages are deleted after ${describePeriod(config.chatRetentionHours)}, and your profile after ${describePeriod(config.leadRetentionHours)} without contact.`,
     ``,
+    ...(config.followupConsentVersion
+      ? [`Follow-up messages: only if you say yes when we ask, we may message you with new matching properties and visit times, at most once a day, ${config.businessHours}. Type stop at any time to end them. We keep a record of each follow-up we send.`, ``]
+      : []),
     `Your choices: /mydata shows what we hold about you. /forget deletes it all. Alerts already sent to our team's chat are not removed automatically, so ask our team to remove them too.`,
     ``,
     contact

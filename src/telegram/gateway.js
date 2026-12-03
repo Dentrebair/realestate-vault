@@ -11,7 +11,7 @@ import { loadPhotos } from '../photos.js';
 import { getProperty } from '../propertySearch.js';
 import { photosAnswer, PHOTOS_GENERAL } from './copy.js';
 import { normalizeCategory } from '../propertyTypes.js';
-import { DEFAULT_REPLIES, TOPICS, fieldAnswer, hasSearchIntent, isQuestion, topicOf } from './facts.js';
+import { DEFAULT_REPLIES, TOPICS, fieldAnswer, hasSearchIntent, isQuestion, missingAsked, topicOf } from './facts.js';
 import { asksAboutPhotos, isNegotiation, isPriceOffer, offeredAmount, wantsRental, wantsVisit } from './intent.js';
 
 const STATUS_WORDS = { available: 'Available', under_construction: 'Under construction', reserved: 'Reserved', sold: 'Sold' };
@@ -19,22 +19,30 @@ const ORDINALS = { first: 0, '1st': 0, second: 1, '2nd': 1, third: 2, '3rd': 2, 
 const CITIES = /\b(bangalore|bengaluru|mumbai|delhi|hyderabad|pune|kolkata|coimbatore|madurai|kochi|cochin|trichy|salem|vellore|pondicherry|puducherry|goa|gurgaon|noida)\b/i;
 
 // Which property does the customer mean? One of the cards shown, by "first one", "number 2", its area, or because only one is in play.
-export function referenced(text, shown) {
+export function referenced(text, shown, focus = null) {
   if (!shown.length) return { none: true };
   const t = String(text).toLowerCase();
 
   if (/\blast one\b/.test(t)) return { property: shown.at(-1) };
   for (const [word, index] of Object.entries(ORDINALS)) {
-    if (new RegExp(`\\b${word}\\b`).test(t)) return shown[index] ? { property: shown[index] } : { ambiguous: shown };
+    // "the 4th bedroom" and "the first floor" are about a room or a floor, not about which card.
+    if (new RegExp(`\\b${word}\\b(?!\\s+(?:bed ?rooms?|bath ?rooms?|floors?|rooms?|balcon\\w*|kitchens?|toilets?|storeys?|stories))`).test(t)) return shown[index] ? { property: shown[index] } : { ambiguous: shown };
   }
   const number = /\b(?:number|no\.?|#|option|card|property)\s*(\d)\b/.exec(t);
   if (number) return shown[Number(number[1]) - 1] ? { property: shown[Number(number[1]) - 1] } : { ambiguous: shown };
+
+  // They named one of the listings by its title, in full or by its distinctive words ("the Sky Mansion").
+  const byName = namedAmong(shown, text);
+  if (byName) return { property: byName };
 
   const byPlace = shown.filter((p) => {
     const place = String(p.location ?? '').split(',')[0].trim().toLowerCase();
     return place.length > 3 && t.includes(place);
   });
   if (byPlace.length === 1) return { property: byPlace[0] };
+
+  // Nothing in the message says which, but one property is being discussed: that is the one.
+  if (focus) return { property: focus };
 
   return shown.length === 1 ? { property: shown[0] } : { ambiguous: shown };
 }
@@ -43,6 +51,20 @@ export function referenced(text, shown) {
 // Returns it only when one listing is clearly the best match.
 const NAME_STOP = new Set(['price', 'cost', 'rate', 'what', 'the', 'how', 'much', 'for', 'near', 'and', 'with', 'tell', 'about', 'can', 'get', 'please', 'chennai', 'asking', 'listed', 'its', 'whats']);
 const nameTokens = (text) => normalize(text).split(' ').filter((w) => w.length >= 3 && !NAME_STOP.has(w));
+
+// The one of these listings the text names by its title: the whole title, or at least two of its words with no other
+// listing matching as many. Words every listing shares ("apartment") or that name nothing ("the", "near") do not count.
+function namedAmong(listings, text) {
+  const spoken = normalize(text);
+  const whole = listings.filter((p) => p.title && spoken.includes(normalize(p.title)));
+  if (whole.length === 1) return whole[0];
+
+  const wanted = new Set(nameTokens(text));
+  const scored = listings
+    .map((p) => ({ p, score: [...new Set(nameTokens(p.title ?? ''))].filter((w) => wanted.has(w)).length }))
+    .sort((a, b) => b.score - a.score);
+  return scored[0] && scored[0].score >= 2 && scored[0].score > (scored[1]?.score ?? 0) ? scored[0].p : null;
+}
 
 export async function findByName(supabase, text, table) {
   const { data, error } = await supabase.from(table).select('property_id,title,location,status,price_inr,metadata').limit(1000);
@@ -87,6 +109,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   // Callers may pass only the settings they care about; anything missing comes from the app's own settings.
   const config = { ...appConfig, ...given };
   const shown = lead.botState?.shown ?? [];
+  const focus = lead.botState?.focus ?? null;
   const t = String(text ?? '');
 
   // ---- questions about our data or our business ----
@@ -110,7 +133,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   const says = (label, rule) => (route ? route.label === label : rule(t));
 
   if (offer !== null && shown.length) {
-    const ref = referenced(t, shown);
+    const ref = referenced(t, shown, focus);
     if (ref.ambiguous) return { reply: which(ref.ambiguous) };
     const found = ref.property ? await getProperty(supabase, ref.property.id) : null;
     if (found) {
@@ -139,7 +162,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
     const named = await findByName(supabase, t, config.propertiesTable).catch(() => null);
     let row = named;
     if (!row && !hasSearchIntent(t)) {
-      const ref = referenced(t, shown);
+      const ref = referenced(t, shown, focus);
       if (ref.ambiguous) return { reply: which(ref.ambiguous) };
       if (ref.property) row = (await getProperty(supabase, ref.property.id))?.row ?? null;
     }
@@ -177,7 +200,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
 
   // A question about a fact of the listing ("is there a current tenant") is not about availability, whatever the label.
   if (route ? route.label === 'availability' && !topicOf(t) : asksAvailability(t)) {
-    const ref = referenced(t, shown);
+    const ref = referenced(t, shown, focus);
     if (ref.ambiguous) return { reply: which(ref.ambiguous) };
     if (ref.property) {
       const found = await getProperty(supabase, ref.property.id);
@@ -203,8 +226,8 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   }
 
   // A model label needs a property on screen to act on. Without one the main agent handles the visit request.
-  if (says('visit_time', proposesVisitTime) && (!route || referenced(t, shown).property)) {
-    const ref = referenced(t, shown);
+  if (says('visit_time', proposesVisitTime) && (!route || referenced(t, shown, focus).property)) {
+    const ref = referenced(t, shown, focus);
     return {
       reply: `I cannot set a time myself. Request a site visit and our team will confirm a time (${config.businessHours}).`,
       visitFor: ref.property?.id ?? null
@@ -226,7 +249,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   if (!topic) return null;
 
   if (topic.kind === 'listing_detail') {
-    const ref = referenced(t, shown);
+    const ref = referenced(t, shown, focus);
     if (ref.none) return { reply: 'Which property do you mean? Tell me what you are looking for and I will show you, and then you can ask about it.' };
     if (ref.ambiguous) return { reply: which(ref.ambiguous) };
 
@@ -242,7 +265,17 @@ export async function answerFromData({ text, lead, supabase, config: given = app
     }
 
     const lines = fieldAnswer(row.metadata, topic);
-    if (lines.length) return { reply: `For ${row.title}: ${lines.join('; ')}.` };
+    const missing = missingAsked(row.metadata, topic, t);
+    if (lines.length && !missing.length) return { reply: `For ${row.title}: ${lines.join('; ')}.` };
+    if (lines.length) {
+      // Part of what was asked is on the listing and part is not. Say so, before giving what there is.
+      const entry = await findEntry(supabase, { topic: topic.key, propertyId: row.property_id, area: place });
+      if (entry) return serve(supabase, entry);
+      return gapReply({
+        supabase, lead, text: t, topic, shown, property: row, area: place,
+        reply: `The listing for ${row.title} does not mention ${missing.join(' or ')}. It does give: ${lines.join('; ')}.`
+      });
+    }
 
     // The title is part of the listing. If it names the topic, say so instead of claiming the listing is silent.
     if (topic.re.test(row.title)) {
@@ -258,7 +291,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   }
 
   if (topic.kind === 'area_info') {
-    const ref = referenced(t, shown);
+    const ref = referenced(t, shown, focus);
     const named = resolveArea(t)?.name ?? null;
     let area = named;
     if (!area && ref.property) {

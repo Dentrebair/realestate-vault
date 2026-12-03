@@ -1,19 +1,24 @@
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import { config as appConfig } from '../config.js';
 import { setStage } from '../leadMemory.js';
 import { STAGES } from '../stages.js';
 import { clearSessionCookies, createLoginLimiter, setSessionCookies, staffFromRequest } from './auth.js';
 import { listAccess, recordAccess } from './audit.js';
-import { getBoard, getDemand, getLeadDetail } from './board.js';
+import { followupStatusOf } from '../followupState.js';
+import { pauseFollowups, resumeFollowups } from '../telegram/followupSchedule.js';
+import { composeFollowup } from '../telegram/followupCompose.js';
+import { getBoard, getDemand, getFollowupGrid, getLeadDetail } from './board.js';
 import { mountHandoffRoutes } from './handoffRoutes.js';
 import { mountKnowledgeRoutes } from './knowledgeRoutes.js';
 import { mountPhotoRoutes } from './photoRoutes.js';
 import { mountVisitRoutes } from './visitRoutes.js';
+import { mountDetailRoutes } from './detailRoutes.js';
 
 const publicDir = fileURLToPath(new URL('./public/', import.meta.url));
 
 // `auth` checks passwords and sessions; `showConversations` is 'test', 'all' or 'none'.
-export function createAdminRouter({ supabase, auth, showConversations = 'test', secureCookies = false, limiter = createLoginLimiter(), telegram = null }) {
+export function createAdminRouter({ supabase, auth, showConversations = 'test', secureCookies = false, limiter = createLoginLimiter(), telegram = null, config = appConfig }) {
   const router = express.Router();
   const cookieOptions = { secure: secureCookies };
 
@@ -83,6 +88,14 @@ export function createAdminRouter({ supabase, auth, showConversations = 'test', 
     }
   });
 
+  router.get('/api/followups', requireStaff(), async (request, response, next) => {
+    try {
+      response.json(await getFollowupGrid(supabase, { includeTests: request.query.tests !== '0' }));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   router.get('/api/demand', requireStaff(), async (request, response, next) => {
     try {
       response.json(await getDemand(supabase, { includeTests: request.query.tests !== '0' }));
@@ -101,7 +114,12 @@ export function createAdminRouter({ supabase, auth, showConversations = 'test', 
 
   router.get('/api/leads/:id', requireStaff(), async (request, response, next) => {
     try {
-      const detail = await getLeadDetail(supabase, request.params.id, { showConversation, role: request.staff.role });
+      // What would be sent to this lead now, for an admin to see. Reading only: nothing is sent or saved.
+      const preview = async (lead) => {
+        const message = await composeFollowup({ supabase, config, followup: { customer_id: lead.customer_id, attempt_number: (lead.followup_unanswered ?? 0) + 1 }, now: new Date() });
+        return message?.text ? { angle: message.angle, text: message.text } : null;
+      };
+      const detail = await getLeadDetail(supabase, request.params.id, { showConversation, role: request.staff.role, preview });
       if (!detail) return response.status(404).json({ error: 'not_found' });
       await recordAccess(supabase, {
         staffEmail: request.staff.email,
@@ -110,6 +128,24 @@ export function createAdminRouter({ supabase, auth, showConversations = 'test', 
         conversation: detail.conversationVisible
       }).catch((error) => console.error('Could not write the access log:', error.message));
       return response.json(detail);
+    } catch (error) {
+      return next(error);
+    }
+  });
+
+  // Pause or resume follow-ups for one lead, so a person can take over without automated messages crossing with theirs.
+  router.put('/api/leads/:id/followups', requireJson, requireStaff('admin'), async (request, response, next) => {
+    try {
+      if (typeof request.body?.paused !== 'boolean') return response.status(400).json({ error: 'invalid', message: 'Send paused as true or false.' });
+      const { data: lead, error } = await supabase.from('customer_leads').select('customer_id').eq('customer_id', request.params.id).maybeSingle();
+      if (error) throw error;
+      if (!lead) return response.status(404).json({ error: 'not_found' });
+
+      const args = { supabase, customerId: lead.customer_id, by: request.staff.email, now: new Date() };
+      if (request.body.paused) await pauseFollowups(args);
+      else await resumeFollowups({ ...args, config });
+      const { data: fresh } = await supabase.from('customer_leads').select('*').eq('customer_id', lead.customer_id).maybeSingle();
+      return response.json({ state: followupStatusOf(fresh), paused: fresh.followup_paused === true });
     } catch (error) {
       return next(error);
     }
@@ -134,6 +170,7 @@ export function createAdminRouter({ supabase, auth, showConversations = 'test', 
 
   mountPhotoRoutes(router, { supabase, requireStaff, requireJson });
   mountVisitRoutes(router, { supabase, requireStaff, requireJson });
+  mountDetailRoutes(router, { supabase, requireStaff, requireJson });
   mountKnowledgeRoutes(router, { supabase, requireStaff, requireJson });
   mountHandoffRoutes(router, { supabase, requireStaff, requireJson, telegram });
 

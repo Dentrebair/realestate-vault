@@ -21,11 +21,12 @@ const DEFAULTS = {
   knowledge_gaps: () => ({ status: 'open', times: 1, request: {}, is_test: false, entry_id: null }),
   knowledge_entries: () => ({ active: true, served_count: 0, keywords: [] }),
   handoffs: () => ({ status: 'open', is_test: false }),
-  handoff_messages: () => ({})
+  handoff_messages: () => ({}),
+  lead_followups: () => ({ status: 'pending', attempt_number: 1, requested_by_customer: false, is_test: false })
 };
 
 const UNIQUE_KEYS = { telegram_updates: 'update_id' };
-const IDENTITY_TABLES = new Set(['handoffs', 'handoff_messages', 'property_photos', 'knowledge_gaps', 'knowledge_entries', 'audit_log', 'deletion_log']);
+const IDENTITY_TABLES = new Set(['handoffs', 'handoff_messages', 'property_photos', 'knowledge_gaps', 'knowledge_entries', 'audit_log', 'deletion_log', 'lead_followups']);
 
 let clock = 0;
 let nextId = 1;
@@ -78,6 +79,10 @@ export function createFakeSupabase(seed = {}) {
       },
       gt(column, value) {
         state.filters.push((row) => row[column] !== undefined && row[column] !== null && row[column] > value);
+        return api;
+      },
+      lte(column, value) {
+        state.filters.push((row) => row[column] !== undefined && row[column] !== null && row[column] <= value);
         return api;
       },
       in(column, values) {
@@ -144,7 +149,7 @@ export function createFakeSupabase(seed = {}) {
         // Deleting a lead removes what hangs off it, as the foreign keys with "on delete cascade" do.
         if (name === 'customer_leads') {
           const gone = new Set(affected.map((r) => r.customer_id));
-          for (const child of ['chat_messages', 'lead_events', 'handoffs']) {
+          for (const child of ['chat_messages', 'lead_events', 'handoffs', 'lead_followups']) {
             if (tables[child]) tables[child] = tables[child].filter((r) => !gone.has(r.customer_id));
           }
           const kept = new Set((tables.handoffs ?? []).map((r) => r.id));

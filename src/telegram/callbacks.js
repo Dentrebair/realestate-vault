@@ -18,13 +18,15 @@ import { customerIdOf, ensureLead } from './lead.js';
 import { rememberShown, sendSearchResult } from './present.js';
 import { resolveFromTelegram } from './handoff.js';
 import { startVisit } from './visits.js';
-import { Keyboard } from 'grammy';
+import { startFollowupTurn } from './followupTurn.js';
+import { InlineKeyboard, Keyboard } from 'grammy';
 
 const SHOWABLE = ['available', 'under_construction'];
 
 export async function handleCallback(ctx, deps) {
-  const match = /^action:(visit|save|unsave|more|browse|ph|noop|consent|privacy|forget|resolve)(?::(.+))?$/.exec(ctx.callbackQuery.data ?? '');
+  const match = /^action:(visit|save|unsave|more|browse|ph|gal|noop|consent|privacy|forget|resolve|fu_later|fu_stop|fu_yes|fu_no)(?::(.+))?$/.exec(ctx.callbackQuery.data ?? '');
   let answer = {};
+  let turn = null;
 
   try {
     if (!match) return;
@@ -45,10 +47,17 @@ export async function handleCallback(ctx, deps) {
         answer = { text: CONSENT_NEEDED, show_alert: true };
         return;
       }
+      // Any tap is the customer being active: whatever follow-up was waiting is replaced.
+      turn = startFollowupTurn({ supabase: deps.supabase, config: deps.config, now: deps.now, customerId: customerIdOf(ctx.from) });
+      await turn.begin();
     }
 
-    const handlers = { visit, save, unsave, more, browse, ph: gallery, noop: async () => ({}), consent, privacy, forget };
-    answer = (await handlers[action](ctx, deps, arg)) ?? {};
+    const handlers = { visit, save, unsave, more, browse, ph: gallery, gal: fullGallery, noop: async () => ({}), consent, privacy, forget, fu_later: (c) => turn.later(c), fu_stop: (c) => turn.stop(c), fu_yes: (c) => turn.accept(c), fu_no: (c) => turn.decline(c) };
+    try {
+      answer = (await handlers[action](ctx, deps, arg)) ?? {};
+    } finally {
+      await turn?.end(ctx);
+    }
   } finally {
     // Always answer, or the button keeps spinning.
     await ctx.answerCallbackQuery(answer).catch(() => {});
@@ -114,6 +123,7 @@ async function more(ctx, deps) {
   const views = await sendSearchResult({ api, supabase, chatId: ctx.chat.id, result, lead });
   await setBotState(supabase, lead.customerId, {
     shown: rememberShown(views),
+    focus: null,
     lastSearch: { filters: last.filters, nextOffset: result.nextOffset }
   });
   return {};
@@ -131,6 +141,7 @@ async function browse(ctx, deps, category) {
   await setBotState(supabase, lead.customerId, {
     scope: 'on_topic',
     shown: rememberShown(views),
+    focus: null,
     lastSearch: { filters: { category }, nextOffset: result.nextOffset }
   });
   if (views.length) {
@@ -146,6 +157,18 @@ async function browse(ctx, deps, category) {
 }
 
 // Steps through a property's photos by swapping the picture in place. The caption, with its formatting, is reused.
+// The whole set of pictures for a property, from the Follow-up's View Gallery button.
+async function fullGallery(ctx, deps, propertyId) {
+  const photos = (await loadPhotos(deps.supabase, [propertyId])).get(propertyId) ?? [];
+  if (!photos.length) return { text: 'No photos to show.' };
+  const chatId = ctx.callbackQuery.message?.chat?.id ?? ctx.from.id;
+  const media = photos.slice(0, 10).map((p) => ({ type: 'photo', media: p.url }));
+  if (media.length > 1) await deps.api.sendMediaGroup(chatId, media);
+  else await deps.api.sendPhoto(chatId, media[0].media);
+  await deps.api.sendMessage(chatId, 'Would you like to see it in person?', { reply_markup: new InlineKeyboard().text('📅 Book Site Visit', `action:visit:${propertyId}`) });
+  return {};
+}
+
 async function gallery(ctx, deps, arg) {
   const at = arg.lastIndexOf(':');
   const propertyId = arg.slice(0, at);

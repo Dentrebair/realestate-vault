@@ -81,7 +81,8 @@ function build({ showConversations = 'test', limiter } = {}) {
   const app = createApp({
     supabase,
     enableToolRoutes: false,
-    admin: { auth: fakeAuth, showConversations, limiter }
+    // Fixed follow-up settings, so what the tests see does not depend on whose .env is loaded.
+    admin: { auth: fakeAuth, showConversations, limiter, config: { ...config, propertiesTable: 'properties', followupConsentVersion: 'f1' } }
   });
   return { app, supabase };
 }
@@ -728,4 +729,243 @@ test('bad visit times are refused, and an unknown listing is not found', async (
   assert.match(bad.body.message, /start time before/);
   await admin.get('/admin/api/properties/nope/visits').expect(404);
   await admin.put('/admin/api/properties/nope/visits').send({ mode: 'closed' }).expect(404);
+});
+
+// ---- listing details -----------------------------------------------------------------------
+
+test('an admin reads and sets the details of a listing; the editor is told which fields exist and what the listing already says', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const viewer = await signIn(app, 'viewer@x.com');
+  const path = '/admin/api/properties/p04/details';
+
+  const first = (await viewer.get(path).expect(200)).body;
+  assert.equal(first.property.title, 'High-Rise 2BHK Apartment near Tech Parks');
+  assert.deepEqual(first.details, {});
+  assert.ok(first.groups.some((g) => g.key === 'rooms' && g.fields.some((f) => f.key === 'living_room_size')));
+  assert.equal(first.listing.rera_id, undefined, 'only fields the editor knows are echoed from the listing');
+
+  await viewer.put(path).send({ details: { garden: 'No' } }).expect(403);
+  const saved = (await admin.put(path).send({ details: { garden: 'Yes, podium garden', pets_allowed: false, terrace_sqft: '450' } }).expect(200)).body;
+  assert.deepEqual(saved.details, { garden: 'Yes, podium garden', pets_allowed: false, terrace_sqft: 450 });
+  assert.equal(supabase.tables.property_details[0].updated_by, 'admin@x.com');
+
+  // a later save changes only what it names; null clears
+  const next = (await admin.put(path).send({ details: { pets_allowed: null, balcony: 'Two balconies' } }).expect(200)).body;
+  assert.deepEqual(next.details, { garden: 'Yes, podium garden', terrace_sqft: 450, balcony: 'Two balconies' });
+  assert.deepEqual((await viewer.get(path).expect(200)).body.details, next.details);
+});
+
+test('what the listing itself already says is shown beside the editor, so staff can see what they would be overriding', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  supabase.tables.properties.find((p) => p.property_id === 'p03').metadata.balcony = 'Seller: two balconies';
+  const body = (await admin.get('/admin/api/properties/p03/details').expect(200)).body;
+  assert.equal(body.listing.balcony, 'Seller: two balconies');
+});
+
+test('bad details are refused with a message, an unknown listing is not found, and the Listings list counts what is set', async () => {
+  const { app } = build();
+  const admin = await signIn(app);
+  const bad = await admin.put('/admin/api/properties/p04/details').send({ details: { cctv: 'maybe' } }).expect(400);
+  assert.match(bad.body.message, /CCTV/);
+  await admin.put('/admin/api/properties/p04/details').send({ details: { nonsense: 1 } }).expect(400);
+  await admin.put('/admin/api/properties/p04/details').send({}).expect(400);
+  await admin.get('/admin/api/properties/nope/details').expect(404);
+  await admin.put('/admin/api/properties/nope/details').send({ details: { garden: 'No' } }).expect(404);
+
+  await admin.put('/admin/api/properties/p04/details').send({ details: { garden: 'No', kitchen_size: '10 x 8 ft' } }).expect(200);
+  const list = (await admin.get('/admin/api/properties').expect(200)).body.properties;
+  assert.equal(list.find((p) => p.id === 'p04').detailCount, 2);
+  assert.equal(list.find((p) => p.id === 'p03').detailCount, 0);
+});
+
+test('signed-out visitors cannot read or change listing details', async () => {
+  const { app } = build();
+  await request(app).get('/admin/api/properties/p04/details').expect(401);
+  await request(app).put('/admin/api/properties/p04/details').send({ details: { garden: 'No' } }).expect(401);
+});
+
+test('an admin can hide a field the listing gives, so the assistant treats it as missing; hiding is read back and can be undone', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const viewer = await signIn(app, 'viewer@x.com');
+  const path = '/admin/api/properties/p03/details';
+  supabase.tables.properties.find((p) => p.property_id === 'p03').metadata.balcony = 'Seller: wrongly extracted';
+
+  await viewer.put(path).send({ details: {}, hidden: ['balcony'] }).expect(403);
+  const hidden = (await admin.put(path).send({ details: {}, hidden: ['balcony'] }).expect(200)).body;
+  assert.deepEqual(hidden.hidden, ['balcony']);
+  assert.equal(hidden.listing.balcony, 'Seller: wrongly extracted', 'the editor still shows what the listing says');
+  assert.deepEqual((await viewer.get(path).expect(200)).body.hidden, ['balcony']);
+  assert.equal((await admin.get('/admin/api/properties').expect(200)).body.properties.find((p) => p.id === 'p03').detailCount, 1, 'a hidden field counts as a detail set');
+
+  // a save that names no hidden list leaves hiding as it was
+  await admin.put(path).send({ details: { garden: 'No' } }).expect(200);
+  assert.deepEqual((await admin.get(path).expect(200)).body.hidden, ['balcony']);
+
+  const undone = (await admin.put(path).send({ details: {}, hidden: [] }).expect(200)).body;
+  assert.deepEqual(undone.hidden, []);
+});
+
+test('hiding is checked: known fields only, and a field cannot be given a value and hidden at once', async () => {
+  const { app } = build();
+  const admin = await signIn(app);
+  const path = '/admin/api/properties/p03/details';
+  await admin.put(path).send({ details: {}, hidden: ['nonsense'] }).expect(400);
+  await admin.put(path).send({ details: {}, hidden: 'balcony' }).expect(400);
+  const both = await admin.put(path).send({ details: { garden: 'Yes' }, hidden: ['garden'] }).expect(400);
+  assert.match(both.body.message, /Garden/);
+});
+
+// ---- follow-ups on the board -------------------------------------------------------------------------------------
+
+const row = (supabase, id) => supabase.tables.customer_leads.find((l) => l.customer_id === id);
+const card = (body, id) => body.columns.flatMap((c) => c.leads).find((l) => l.id === id);
+
+test('every lead card shows whether follow-ups are on, and when the next one is due', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  Object.assign(row(supabase, 'telegram:1'), { followup_state: 'dormant', followup_consent_version: 'f1' });
+  Object.assign(row(supabase, 'telegram:2'), { followup_state: 'active', followup_consent_version: 'f1', followup_paused: true });
+  Object.assign(row(supabase, 'test:001'), { followup_state: 'opted_out' });
+  Object.assign(row(supabase, 'test:002'), { followup_state: 'closed_unresponsive', followup_consent_version: 'f1' });
+  supabase.tables.lead_followups = [
+    { id: 1, customer_id: 'telegram:1', status: 'pending', scheduled_for: '2026-10-20T04:30:00.000Z', attempt_number: 3 },
+    { id: 2, customer_id: 'telegram:1', status: 'pending', scheduled_for: '2026-10-25T04:30:00.000Z', attempt_number: 4 },
+    { id: 3, customer_id: 'telegram:1', status: 'dispatched', scheduled_for: '2026-10-05T04:30:00.000Z', attempt_number: 2 }
+  ];
+  const body = (await admin.get('/admin/api/board').expect(200)).body;
+  assert.deepEqual(card(body, 'telegram:1').followup, { state: 'dormant', next: '2026-10-20T04:30:00.000Z' }, 'the earliest waiting one');
+  assert.equal(card(body, 'telegram:2').followup.state, 'paused');
+  assert.equal(card(body, 'test:001').followup.state, 'opted_out');
+  assert.equal(card(body, 'test:002').followup.state, 'closed');
+  const unasked = (await admin.get('/admin/api/board').expect(200)).body;
+  Object.assign(row(supabase, 'telegram:1'), { followup_consent_version: null, followup_state: 'active' });
+  assert.equal(card((await admin.get('/admin/api/board').expect(200)).body, 'telegram:1').followup.state, 'not_agreed');
+  assert.ok(unasked);
+});
+
+test('the board still works if the follow-up columns do not exist yet (before sql/009)', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const real = supabase.from;
+  supabase.from = (name) => {
+    const chain = real(name);
+    if (name !== 'customer_leads') return chain;
+    const select = chain.select.bind(chain);
+    chain.select = (columns, options) => (/followup_/.test(columns ?? '')
+      ? { then: (resolve) => resolve({ data: null, error: { code: '42703', message: 'column customer_leads.followup_state does not exist' } }), order() { return this; }, limit() { return this; }, eq() { return this; } }
+      : select(columns, options));
+    return chain;
+  };
+  const body = (await admin.get('/admin/api/board').expect(200)).body;
+  assert.ok(card(body, 'telegram:1'));
+  assert.equal(card(body, 'telegram:1').followup.state, 'not_agreed');
+});
+
+test('a lead opened on the board shows its follow-up history: counts, what is next, what was sent, and what would be sent now', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const viewer = await signIn(app, 'viewer@x.com');
+  Object.assign(row(supabase, 'telegram:1'), { followup_state: 'active', followup_consent_version: 'f1', followup_consent_at: '2026-10-02T06:30:00.000Z', followup_unanswered: 1 });
+  supabase.tables.lead_followups = [
+    { id: 1, customer_id: 'telegram:1', status: 'dispatched', executed_at: '2026-10-03T06:30:00.000Z', scheduled_for: '2026-10-03T06:30:00.000Z', attempt_number: 1, angle: 'new_inventory', content: 'First message', answered_at: '2026-10-03T09:00:00.000Z', updated_at: '2026-10-03T09:00:00.000Z' },
+    { id: 2, customer_id: 'telegram:1', status: 'dispatched', executed_at: '2026-10-05T06:30:00.000Z', scheduled_for: '2026-10-05T06:30:00.000Z', attempt_number: 1, angle: 'documents', content: 'Second message', answered_at: null, updated_at: '2026-10-05T06:30:00.000Z' },
+    { id: 3, customer_id: 'telegram:1', status: 'cancelled_by_interaction', scheduled_for: '2026-10-04T06:30:00.000Z', attempt_number: 2, reason: 'customer_wrote', updated_at: '2026-10-04T08:00:00.000Z' },
+    { id: 4, customer_id: 'telegram:1', status: 'pending', scheduled_for: '2026-10-09T06:30:00.000Z', attempt_number: 2, requested_by_customer: true }
+  ];
+  const detail = (await admin.get('/admin/api/leads/telegram:1').expect(200)).body.followups;
+  assert.equal(detail.state, 'on');
+  assert.equal(detail.agreedAt, '2026-10-02T06:30:00.000Z');
+  assert.deepEqual([detail.sent, detail.answered, detail.unanswered], [2, 1, 1]);
+  assert.deepEqual(detail.next, { at: '2026-10-09T06:30:00.000Z', attempt: 2, requestedByCustomer: true });
+  assert.deepEqual(
+    detail.recent.map((r) => [r.status, r.angle, r.text, r.answered]),
+    [['dispatched', 'documents', 'Second message', false], ['cancelled_by_interaction', null, null, false], ['dispatched', 'new_inventory', 'First message', true]],
+    'newest first, and nothing still waiting'
+  );
+  assert.equal(detail.recent[1].reason, 'customer_wrote');
+  assert.match(detail.preview.text, /3 BHK homes in OMR/, 'what would go out next, for an admin');
+  assert.ok(detail.preview.angle);
+
+  const forViewer = (await viewer.get('/admin/api/leads/telegram:1').expect(200)).body.followups;
+  assert.equal(forViewer.preview, null, 'the preview is for admins');
+  assert.equal(forViewer.sent, 2);
+});
+
+test('the brief gathers buying signals and objections from what is saved, and says where they come from', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  Object.assign(row(supabase, 'telegram:1'), {
+    urgency: 'wants to move in 3 months', financing_status: 'loan pre-approved', phone: '+919800000000', deal_breakers: ['under construction'],
+    key_points: [{ type: 'negotiation', text: 'Offered ₹58 L for High-Rise 2BHK (listed ₹62 L)', confidence: 1 }, { type: 'preference', text: 'Likes a sea view', confidence: 0.8 }]
+  });
+  const { brief } = (await admin.get('/admin/api/leads/telegram:1').expect(200)).body;
+  assert.ok(brief.signals.includes('Shortlisted 1 property'));
+  assert.ok(brief.signals.includes('Timeline: wants to move in 3 months'));
+  assert.ok(brief.signals.includes('Financing: loan pre-approved'));
+  assert.ok(brief.signals.includes('Shared a phone number'));
+  assert.ok(brief.objections.includes('Offered ₹58 L for High-Rise 2BHK (listed ₹62 L)'));
+  assert.ok(brief.objections.includes('Will not accept: under construction'));
+  assert.ok(!brief.objections.some((o) => /sea view/.test(o)), 'a plain preference is not an objection');
+
+  const visit = (await admin.get('/admin/api/leads/telegram:2').expect(200)).body.brief;
+  assert.ok(visit.signals.some((s) => /Asked to visit Compact 1BHK Starter Flat/.test(s)));
+  assert.match(brief.source, /saved details/i);
+});
+
+test('the Follow-ups grid lists every lead with its stage, follow-up state, sent and answered, and next time; test leads can be left out', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const viewer = await signIn(app, 'viewer@x.com');
+  Object.assign(row(supabase, 'telegram:1'), { followup_state: 'active', followup_consent_version: 'f1', followup_unanswered: 1 });
+  supabase.tables.lead_followups = [
+    { id: 1, customer_id: 'telegram:1', status: 'dispatched', executed_at: '2026-10-03T06:30:00.000Z', scheduled_for: '2026-10-03T06:30:00.000Z', attempt_number: 1, angle: 'documents', answered_at: '2026-10-03T08:00:00.000Z' },
+    { id: 2, customer_id: 'telegram:1', status: 'dispatched', executed_at: '2026-10-05T06:30:00.000Z', scheduled_for: '2026-10-05T06:30:00.000Z', attempt_number: 1, angle: 'new_inventory', answered_at: null },
+    { id: 3, customer_id: 'telegram:1', status: 'pending', scheduled_for: '2026-10-09T06:30:00.000Z', attempt_number: 2 }
+  ];
+  const all = (await viewer.get('/admin/api/followups').expect(200)).body;
+  const asha = all.rows.find((r) => r.id === 'telegram:1');
+  assert.deepEqual({ name: asha.name, handle: asha.handle, stage: asha.stage, state: asha.state, sent: asha.sent, answered: asha.answered, unanswered: asha.unanswered, next: asha.next, lastAngle: asha.lastAngle },
+    { name: 'Asha', handle: 'asha', stage: 'interested', state: 'on', sent: 2, answered: 1, unanswered: 1, next: '2026-10-09T06:30:00.000Z', lastAngle: 'new_inventory' });
+  assert.equal(all.rows[0].id, 'telegram:1', 'leads with a follow-up due come first');
+  assert.ok(all.rows.some((r) => r.isTest));
+
+  const real = (await admin.get('/admin/api/followups?tests=0').expect(200)).body;
+  assert.ok(real.rows.every((r) => !r.isTest));
+  await request(app).get('/admin/api/followups').expect(401);
+});
+
+test('an admin pauses follow-ups for a lead (what is waiting is stopped) and resumes them (the next one is scheduled); a viewer cannot', async () => {
+  const { app, supabase } = build();
+  const admin = await signIn(app);
+  const viewer = await signIn(app, 'viewer@x.com');
+  const path = '/admin/api/leads/telegram:1/followups';
+  Object.assign(row(supabase, 'telegram:1'), { followup_state: 'active', followup_consent_version: 'f1', lead_stage: 'interested' });
+  supabase.tables.lead_followups = [{ id: 1, customer_id: 'telegram:1', status: 'pending', scheduled_for: '2026-10-09T06:30:00.000Z', stage_at_schedule: 'interested', attempt_number: 1 }];
+
+  await viewer.put(path).send({ paused: true }).expect(403);
+  const paused = (await admin.put(path).send({ paused: true }).expect(200)).body;
+  assert.equal(paused.state, 'paused');
+  assert.equal(row(supabase, 'telegram:1').followup_paused, true);
+  assert.equal(supabase.tables.lead_followups[0].status, 'suppressed');
+  assert.equal(supabase.tables.lead_followups[0].reason, 'paused_by_team');
+  const event = supabase.tables.lead_events.find((e) => e.event_type === 'followups_paused');
+  assert.equal(event.customer_id, 'telegram:1');
+  assert.equal(event.payload.by, 'admin@x.com', 'who did it is recorded');
+
+  const resumed = (await admin.put(path).send({ paused: false }).expect(200)).body;
+  assert.equal(resumed.state, 'on');
+  assert.equal(row(supabase, 'telegram:1').followup_paused, false);
+  assert.equal(supabase.tables.lead_followups.filter((f) => f.status === 'pending').length, 1, 'the next follow-up is scheduled again');
+  assert.ok(supabase.tables.lead_events.some((e) => e.event_type === 'followups_resumed'));
+});
+
+test('pausing is checked: a boolean is needed, and an unknown lead is not found', async () => {
+  const { app } = build();
+  const admin = await signIn(app);
+  await admin.put('/admin/api/leads/telegram:1/followups').send({ paused: 'yes' }).expect(400);
+  await admin.put('/admin/api/leads/telegram:1/followups').send({}).expect(400);
+  await admin.put('/admin/api/leads/telegram:999/followups').send({ paused: true }).expect(404);
 });

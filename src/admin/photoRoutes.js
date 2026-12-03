@@ -3,6 +3,7 @@ import express from 'express';
 import { config } from '../config.js';
 import { MAX_BYTES, MAX_PHOTOS, addPhoto, listPhotos, loadPhotos, removePhoto, reorderPhotos } from '../photos.js';
 import { priceDisplay } from '../money.js';
+import { listAllDetails } from '../propertyDetails.js';
 import { listAvailability } from '../visitSlots.js';
 
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -28,6 +29,7 @@ export function mountPhotoRoutes(router, { supabase, requireStaff, requireJson }
       if (error) throw error;
       const photos = await loadPhotos(supabase, data.map((p) => p.property_id));
       const visits = await listAvailability(supabase, data.map((p) => p.property_id));
+      const details = await listAllDetails(supabase);
 
       const properties = data
         .map((p) => ({
@@ -38,6 +40,7 @@ export function mountPhotoRoutes(router, { supabase, requireStaff, requireJson }
           status: p.status,
           price: priceDisplay(p.price_inr),
           visits: visits.get(p.property_id) ?? 'unset',
+          detailCount: Object.keys(details.get(p.property_id)?.details ?? {}).length + (details.get(p.property_id)?.hidden.length ?? 0),
           photoCount: photos.get(p.property_id)?.length ?? 0,
           cover: photos.get(p.property_id)?.[0]?.url ?? null
         }))

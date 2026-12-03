@@ -1,3 +1,6 @@
 node_modules/
 .env
 .DS_Store
+
+# local backups taken before scripts change the database
+backups/

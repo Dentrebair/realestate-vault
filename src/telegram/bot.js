@@ -3,7 +3,7 @@ import { Bot } from 'grammy';
 import { createOpenAI } from '@ai-sdk/openai';
 import { handleCallback } from './callbacks.js';
 import { staffReply } from './handoff.js';
-import { contact, forget, help, mydata, privacy, reset, saved, start } from './commands.js';
+import { contact, followups, forget, help, mydata, privacy, reset, saved, start } from './commands.js';
 import { HELP, NON_TEXT, RATE_LIMIT_PER_HOUR } from './copy.js';
 import { createDedupe, createQueue, createRateLimiter } from './guards.js';
 import { log } from './log.js';
@@ -15,6 +15,7 @@ export const ALLOWED_UPDATES = ['message', 'callback_query'];
 export const COMMANDS = [
   { command: 'start', description: 'Open the menu and browse properties' },
   { command: 'saved', description: 'Your shortlisted properties' },
+  { command: 'followups', description: 'Turn follow-up messages on or off' },
   { command: 'reset', description: 'Start over with a fresh conversation' },
   { command: 'privacy', description: 'How your data is used' },
   { command: 'mydata', description: 'What we hold about you' },
@@ -35,7 +36,7 @@ export function retryWhenBusy({ attempts = 3, maxWaitMs = 5000, sleep = (ms) => 
   };
 }
 
-export function createBot({ token, botInfo, supabase, config, ai }) {
+export function createBot({ token, botInfo, supabase, config, ai, now = () => new Date() }) {
   const bot = new Bot(token, botInfo ? { botInfo } : undefined);
   bot.api.config.use(retryWhenBusy());
 
@@ -48,6 +49,7 @@ export function createBot({ token, botInfo, supabase, config, ai }) {
     api: bot.api,
     config,
     agent,
+    now,
     allow: createRateLimiter({ limit: RATE_LIMIT_PER_HOUR })
   };
 
@@ -67,6 +69,7 @@ export function createBot({ token, botInfo, supabase, config, ai }) {
   bot.command('privacy', (ctx) => privacy(ctx, deps));
   bot.command('mydata', (ctx) => mydata(ctx, deps));
   bot.command('forget', forget);
+  bot.command('followups', (ctx) => followups(ctx, deps));
   bot.command('reset', (ctx) => reset(ctx, deps));
   bot.command('saved', (ctx) => saved(ctx, deps));
 

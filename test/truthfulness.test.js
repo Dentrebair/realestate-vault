@@ -177,7 +177,7 @@ test('area and general questions: a fixed reply and a gap, until an owner answer
 
 test('dismissed gaps leave the open list; an entry can be found by property, then area, then in general', async () => {
   const db = createFakeSupabase({ properties });
-  await ask(db, 'Are pets allowed?');
+  await ask(db, 'Who is the builder?');
   await dismissGap(db, db.tables.knowledge_gaps[0].id);
   assert.equal((await listGapGroups(db)).length, 0);
   assert.equal((await listGapGroups(db, { status: 'dismissed' })).length, 1);

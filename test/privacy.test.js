@@ -246,13 +246,13 @@ test('retention deletes old messages and idle real leads, and never touches test
   assert.equal(done.messages, 2);
 
   // Nothing more to do on a second run.
-  assert.deepEqual(await runRetention(db, { chatHours: 24, leadHours: 24 }), { messages: 0, requests: 0, leads: 0 });
+  assert.deepEqual(await runRetention(db, { chatHours: 24, leadHours: 24 }), { messages: 0, requests: 0, followups: 0, leads: 0 });
 });
 
 test('erasing a customer that does not exist is harmless', async () => {
   const db = createFakeSupabase();
   const removed = await eraseCustomer(db, 'telegram:ghost', { reason: 'customer_request' });
-  assert.deepEqual(removed, { messages: 0, events: 0, knowledgeGaps: 0, requests: 0 });
+  assert.deepEqual(removed, { messages: 0, events: 0, knowledgeGaps: 0, requests: 0, followups: 0 });
 });
 
 test('log lines never carry what a customer typed', async () => {
@@ -288,4 +288,65 @@ test('agreeing works before sql/005 adds the consent_version column', async () =
   assert.ok(lead.consentAt, 'consent was recorded without the version');
   assert.equal(lead.displayName, 'Meera');
   assert.match(h.replies().at(-1).text, /^Hi Meera!/);
+});
+
+// ---- follow-ups ---------------------------------------------------------------------------------
+
+test('/mydata says whether they agreed to follow-ups, and how many were sent', async () => {
+  const h = harness({ config: { followupConsentVersion: 'f1' } });
+  await h.send(tap('action:consent:yes'));
+  await h.send(say('hello there'));
+  await h.send(say('/mydata'));
+  assert.match(h.replies().at(-1).text, /Follow-ups: you have not agreed to them/);
+
+  Object.assign(h.rows('customer_leads')[0], { followup_consent_version: 'f1', followup_consent_at: '2026-10-07T06:30:00.000Z' });
+  h.supabase.tables.lead_followups = [
+    { id: 1, customer_id: ID, status: 'dispatched', content: 'x', scheduled_for: '2026-10-08T06:30:00.000Z' },
+    { id: 2, customer_id: ID, status: 'dispatched', content: 'y', scheduled_for: '2026-10-09T06:30:00.000Z' },
+    { id: 3, customer_id: ID, status: 'pending', scheduled_for: '2026-10-10T06:30:00.000Z' }
+  ];
+  await h.send(say('/mydata'));
+  assert.match(h.replies().at(-1).text, /Follow-ups: you agreed on 2026-10-07/);
+  assert.match(h.replies().at(-1).text, /Follow-ups sent to you: 2/);
+
+  h.rows('customer_leads')[0].followup_state = 'opted_out';
+  await h.send(say('/mydata'));
+  assert.match(h.replies().at(-1).text, /you agreed on 2026-10-07, and they are stopped/);
+});
+
+test('/mydata does not mention follow-ups when they are off and there are none', async () => {
+  const h = harness();
+  await h.send(tap('action:consent:yes'));
+  await h.send(say('hello there'));
+  await h.send(say('/mydata'));
+  assert.doesNotMatch(h.replies().at(-1).text, /Follow-ups/);
+});
+
+test('/forget removes every follow-up and counts them in the deletion log', async () => {
+  const h = harness();
+  await h.send(tap('action:consent:yes'));
+  await h.send(say('hello there'));
+  h.supabase.tables.lead_followups = [
+    { id: 1, customer_id: ID, status: 'dispatched', content: 'x', scheduled_for: '2026-10-08T06:30:00.000Z' },
+    { id: 2, customer_id: ID, status: 'pending', scheduled_for: '2026-10-10T06:30:00.000Z' },
+    { id: 3, customer_id: 'telegram:other', status: 'pending', scheduled_for: '2026-10-10T06:30:00.000Z' }
+  ];
+  await h.send(tap('action:forget:yes'));
+  assert.deepEqual(h.rows('lead_followups').map((f) => f.customer_id), ['telegram:other']);
+  assert.equal(h.rows('deletion_log')[0].removed.followups, 2);
+});
+
+test('retention removes finished follow-ups (they hold the text we sent) but never one still waiting to go out', async () => {
+  const db = createFakeSupabase();
+  const hoursAgo = (h) => new Date(Date.now() - h * 3600000).toISOString();
+  db.tables.customer_leads = [{ customer_id: 'telegram:a', is_test: false, last_contacted_at: hoursAgo(1), lead_stage: 'interested' }];
+  db.tables.lead_followups = [
+    { id: 1, customer_id: 'telegram:a', status: 'dispatched', content: 'old text', updated_at: hoursAgo(48) },
+    { id: 2, customer_id: 'telegram:a', status: 'cancelled_by_interaction', updated_at: hoursAgo(48) },
+    { id: 3, customer_id: 'telegram:a', status: 'dispatched', content: 'recent text', updated_at: hoursAgo(2) },
+    { id: 4, customer_id: 'telegram:a', status: 'pending', updated_at: hoursAgo(48) }
+  ];
+  const done = await runRetention(db, { chatHours: 24, leadHours: 24 * 365 });
+  assert.equal(done.followups, 2);
+  assert.deepEqual(db.tables.lead_followups.map((f) => f.id).sort(), [3, 4]);
 });

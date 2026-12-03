@@ -1,4 +1,5 @@
 // What the lead board shows: leads by stage, one lead in full, and unmet demand.
+import { FOLLOWUP_STAGES, followupStatusOf } from '../followupState.js';
 import { formatInr, priceDisplay } from '../money.js';
 import { STAGES } from '../stages.js';
 
@@ -14,18 +15,36 @@ export const STAGE_LABELS = {
 const BOARD_COLUMNS =
   'customer_id,display_name,handle,phone,lead_stage,intent,budget_min,budget_max,preferred_locations,property_categories,bedrooms,shortlisted_property_ids,urgency,next_action,source,is_test,last_contacted_at,updated_at';
 
+// Follow-up columns arrive with sql/009. Before it is run the board still works, with every lead showing "not agreed".
+const FOLLOWUP_COLUMNS = 'followup_state,followup_paused,followup_unanswered,followup_consent_version';
+const missingColumn = (error) => Boolean(error) && /followup_|column|does not exist|schema cache/i.test(error.message ?? '');
+
+async function selectLeads(supabase, base, { includeTests = true, tail = (q) => q } = {}) {
+  const run = (columns) => {
+    let query = supabase.from('customer_leads').select(columns);
+    if (!includeTests) query = query.eq('is_test', false);
+    return tail(query);
+  };
+  let { data, error } = await run(`${base},${FOLLOWUP_COLUMNS}`);
+  if (missingColumn(error)) ({ data, error } = await run(base));
+  if (error) throw error;
+  return data;
+}
+
+// When each lead's next follow-up is due. No table yet (before sql/009) means none.
+async function nextFollowups(supabase) {
+  const { data, error } = await supabase.from('lead_followups').select('customer_id,scheduled_for').eq('status', 'pending').order('scheduled_for', { ascending: true }).limit(5000);
+  const next = new Map();
+  if (error || !data) return next;
+  for (const row of data) if (!next.has(row.customer_id)) next.set(row.customer_id, row.scheduled_for);
+  return next;
+}
+
 const PER_STAGE_LIMIT = 100;
 
 export async function getBoard(supabase, { includeTests = true } = {}) {
-  let query = supabase
-    .from('customer_leads')
-    .select(BOARD_COLUMNS)
-    .order('updated_at', { ascending: false })
-    .limit(1000);
-  if (!includeTests) query = query.eq('is_test', false);
-
-  const { data, error } = await query;
-  if (error) throw error;
+  const data = await selectLeads(supabase, BOARD_COLUMNS, { includeTests, tail: (q) => q.order('updated_at', { ascending: false }).limit(1000) });
+  const next = await nextFollowups(supabase);
 
   const columns = STAGES.map((stage) => ({ stage, label: STAGE_LABELS[stage], count: 0, leads: [] }));
   const byStage = Object.fromEntries(columns.map((c) => [c.stage, c]));
@@ -33,12 +52,12 @@ export async function getBoard(supabase, { includeTests = true } = {}) {
     const column = byStage[row.lead_stage];
     if (!column) continue;
     column.count += 1;
-    if (column.leads.length < PER_STAGE_LIMIT) column.leads.push(toCard(row));
+    if (column.leads.length < PER_STAGE_LIMIT) column.leads.push(toCard(row, next));
   }
   return { columns, total: data.length };
 }
 
-function toCard(row) {
+function toCard(row, next = new Map()) {
   return {
     id: row.customer_id,
     name: row.display_name ?? 'Unknown',
@@ -49,6 +68,7 @@ function toCard(row) {
     hasPhone: Boolean(row.phone),
     source: row.source,
     isTest: row.is_test,
+    followup: { state: followupStatusOf(row), next: next.get(row.customer_id) ?? null },
     lastContactedAt: row.last_contacted_at,
     updatedAt: row.updated_at
   };
@@ -66,7 +86,7 @@ export function requirementSummary(row) {
 }
 
 // One lead in full. `showConversation` is the policy decision, made by the caller.
-export async function getLeadDetail(supabase, customerId, { showConversation, role = 'admin' }) {
+export async function getLeadDetail(supabase, customerId, { showConversation, role = 'admin', preview = null }) {
   const { data: lead, error } = await supabase
     .from('customer_leads')
     .select('*')
@@ -99,6 +119,10 @@ export async function getLeadDetail(supabase, customerId, { showConversation, ro
     conversation = messages.reverse();
   }
 
+  const followups = await followupSection(supabase, lead, { role, preview });
+  const shortlist = (lead.shortlisted_property_ids ?? []).map((id) => describe(id, properties));
+  const keyPoints = (lead.key_points ?? []).filter((k) => k.type !== 'test_tags');
+
   return {
     id: lead.customer_id,
     name: lead.display_name ?? 'Unknown',
@@ -118,8 +142,10 @@ export async function getLeadDetail(supabase, customerId, { showConversation, ro
       nextAction: lead.next_action,
       lastQuery: lead.last_query_summary
     },
-    keyPoints: (lead.key_points ?? []).filter((k) => k.type !== 'test_tags'),
-    shortlist: (lead.shortlisted_property_ids ?? []).map((id) => describe(id, properties)),
+    keyPoints,
+    shortlist,
+    followups,
+    brief: briefOf(lead, { shortlist, keyPoints, events, properties }),
     events: events.map((e) => ({
       id: e.id,
       type: e.event_type,
@@ -137,6 +163,89 @@ export async function getLeadDetail(supabase, customerId, { showConversation, ro
     createdAt: lead.created_at,
     lastContactedAt: lead.last_contacted_at
   };
+}
+
+// The follow-up side of one lead: where they stand, what was sent, and what would go out next.
+async function followupSection(supabase, lead, { role, preview }) {
+  const { data, error } = await supabase.from('lead_followups').select('*').eq('customer_id', lead.customer_id).order('scheduled_for', { ascending: false }).limit(100);
+  const rows = error || !data ? [] : data;
+  const dispatched = rows.filter((r) => r.status === 'dispatched');
+  const waiting = rows.filter((r) => r.status === 'pending').sort((a, b) => String(a.scheduled_for).localeCompare(String(b.scheduled_for)))[0];
+  const when = (r) => r.executed_at ?? r.updated_at ?? r.scheduled_for;
+
+  const eligible = FOLLOWUP_STAGES.includes(lead.lead_stage) && !['opted_out', 'closed_unresponsive'].includes(lead.followup_state);
+  let next = null;
+  if (role === 'admin' && preview && eligible) next = await preview(lead).catch(() => null);
+
+  return {
+    state: followupStatusOf(lead),
+    agreedAt: lead.followup_consent_at ?? null,
+    agreedVersion: lead.followup_consent_version ?? null,
+    sent: dispatched.length,
+    answered: dispatched.filter((r) => r.answered_at).length,
+    unanswered: lead.followup_unanswered ?? 0,
+    next: waiting ? { at: waiting.scheduled_for, attempt: waiting.attempt_number ?? 1, requestedByCustomer: Boolean(waiting.requested_by_customer) } : null,
+    recent: rows
+      .filter((r) => r.status !== 'pending')
+      .sort((a, b) => String(when(b)).localeCompare(String(when(a))))
+      .slice(0, 10)
+      .map((r) => ({ at: when(r), status: r.status, reason: r.reason ?? null, angle: r.angle ?? null, text: r.content ?? null, answered: Boolean(r.answered_at) })),
+    preview: next ? { angle: next.angle, text: next.text } : null
+  };
+}
+
+// What a salesperson wants at a glance, gathered from what is saved (not written by a model): what points to a buyer who is
+// ready, and what stands in the way.
+function briefOf(lead, { shortlist, keyPoints, events, properties }) {
+  const signals = [];
+  if (shortlist.length) signals.push(`Shortlisted ${shortlist.length} propert${shortlist.length === 1 ? 'y' : 'ies'}`);
+  const visits = new Set(events.filter((e) => e.event_type === 'site_visit_requested' && e.property_id).map((e) => e.property_id));
+  for (const id of visits) signals.push(`Asked to visit ${describe(id, properties).title}`);
+  if (lead.urgency) signals.push(`Timeline: ${lead.urgency}`);
+  if (lead.financing_status) signals.push(`Financing: ${lead.financing_status}`);
+  if (lead.phone) signals.push('Shared a phone number');
+
+  const objections = keyPoints.filter((k) => /negotiat|objection|concern|price/i.test(k.type ?? '')).map((k) => k.text);
+  if (lead.deal_breakers?.length) objections.push(`Will not accept: ${lead.deal_breakers.join(', ')}`);
+
+  return { signals, objections, source: 'Gathered from saved details and events, not written by a model.' };
+}
+
+// The Follow-ups tab: every lead with where they stand, how many follow-ups were sent and answered, and when the next is due.
+export async function getFollowupGrid(supabase, { includeTests = true } = {}) {
+  const leads = await selectLeads(supabase, 'customer_id,display_name,handle,lead_stage,is_test,updated_at', { includeTests, tail: (q) => q.order('updated_at', { ascending: false }).limit(1000) });
+  const { data: rows, error } = await supabase.from('lead_followups').select('customer_id,status,answered_at,angle,executed_at,scheduled_for').limit(5000);
+  const byLead = new Map();
+  for (const r of error || !rows ? [] : rows) {
+    const entry = byLead.get(r.customer_id) ?? { sent: 0, answered: 0, next: null, lastAngle: null, lastAt: '' };
+    if (r.status === 'dispatched') {
+      entry.sent += 1;
+      if (r.answered_at) entry.answered += 1;
+      if (String(r.executed_at ?? '') >= entry.lastAt) { entry.lastAt = String(r.executed_at ?? ''); entry.lastAngle = r.angle ?? null; }
+    }
+    if (r.status === 'pending' && (!entry.next || r.scheduled_for < entry.next)) entry.next = r.scheduled_for;
+    byLead.set(r.customer_id, entry);
+  }
+
+  const out = leads.map((l) => {
+    const f = byLead.get(l.customer_id);
+    return {
+      id: l.customer_id,
+      name: l.display_name ?? 'Unknown',
+      handle: l.handle,
+      stage: l.lead_stage,
+      state: followupStatusOf(l),
+      sent: f?.sent ?? 0,
+      answered: f?.answered ?? 0,
+      unanswered: l.followup_unanswered ?? 0,
+      next: f?.next ?? null,
+      lastAngle: f?.lastAngle ?? null,
+      isTest: l.is_test
+    };
+  });
+  // Follow-ups due soonest first, then everyone else in the order they were last active.
+  out.sort((a, b) => (a.next && b.next ? a.next.localeCompare(b.next) : a.next ? -1 : b.next ? 1 : 0));
+  return { rows: out };
 }
 
 async function propertiesById(supabase, ids) {

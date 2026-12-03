@@ -8,8 +8,10 @@ import { asksAboutPhotos, isNegotiation, wantsRental } from '../src/telegram/int
 import { ruleVerdict } from '../src/telegram/negotiation.js';
 import { buildInstructions } from '../src/telegram/systemPrompt.js';
 import { createBot } from '../src/telegram/bot.js';
-import { CAPTION_LIMIT, renderCard } from '../src/telegram/cards.js';
-import { FALLBACK, NON_TEXT, OFF_TOPIC, RATE_LIMITED, STALE_PROPERTY, TOO_LONG } from '../src/telegram/copy.js';
+import { COMMANDS } from '../src/telegram/bot.js';
+import { referenced } from '../src/telegram/gateway.js';
+import { CAPTION_LIMIT, followupKeyboard, renderCard } from '../src/telegram/cards.js';
+import { FALLBACK, FOLLOWUP_ASK_WHEN, FOLLOWUP_CLARIFY, FOLLOWUP_OPTED_OUT, NON_TEXT, OFF_TOPIC, RATE_LIMITED, STALE_PROPERTY, TOO_LONG } from '../src/telegram/copy.js';
 import { Cr, L, properties } from './fixtures/properties.js';
 import { createFakeSupabase } from './helpers/fakeSupabase.js';
 import { nowIn } from '../src/visitSlots.js';
@@ -57,7 +59,7 @@ const BOT_INFO = {
 
 // `route` stands in for the model's routing answer. Without it the router gets no usable answer, so the keyword rules decide.
 const ROUTER_CALL = /Pick the ONE label/;
-function harness({ generate: given = async () => ({ text: 'ok' }), route = null, tables = {}, config = {}, failMethod = null } = {}) {
+function harness({ generate: given = async () => ({ text: 'ok' }), route = null, tables = {}, config = {}, failMethod = null, now } = {}) {
   const generate = async (options) =>
     ROUTER_CALL.test(options.instructions ?? '') ? { text: route ? (typeof route === 'function' ? route(options.prompt) : route) : 'no label' } : given(options);
   const supabase = createFakeSupabase({ properties, ...tables });
@@ -67,7 +69,8 @@ function harness({ generate: given = async () => ({ text: 'ok' }), route = null,
     botInfo: BOT_INFO,
     supabase,
     config: { propertiesTable: 'properties', salesDeskChatId: SALES, businessHours: 'Mon to Sat, 10am to 7pm', agentTimeoutMs: 5000, requireConsent: false, businessName: 'Acme Homes', privacyContact: 'privacy@acme.example', consentVersion: 'v-test', chatRetentionHours: 24, leadRetentionHours: 24 * 365, ...config },
-    ai: { generate, model: {}, providerOptions: undefined }
+    ai: { generate, model: {}, providerOptions: undefined },
+    ...(now ? { now } : {})
   });
   bot.api.config.use(async (_previous, method, payload) => {
     calls.push({ method, payload });
@@ -723,6 +726,21 @@ test('the arrows swap the photo in place, keep the caption, and wrap around', as
   assert.equal(h.sent('answerCallbackQuery').length, 3);
 });
 
+test('View Gallery under a follow-up sends all the pictures together, then a way to book a visit', async () => {
+  const h = harness({ tables: { property_photos: photoRows('p04', 4) } });
+  await seedLead(h, {});
+  await h.send(tap('action:gal:p04', USER, { caption: 'c', reply_markup: { inline_keyboard: [[]] } }));
+  const [group] = h.sent('sendMediaGroup');
+  assert.equal(group.media.length, 4);
+  assert.ok(group.media[0].media.endsWith('p04/photo-0.jpg'));
+  assert.deepEqual(buttons(h.toUser().at(-1)), ['action:visit:p04']);
+
+  const none = harness();
+  await seedLead(none, {});
+  await none.send(tap('action:gal:p99'));
+  assert.equal(none.sent('sendMediaGroup').length, 0);
+});
+
 test('the gallery remembers whether the property is shortlisted', async () => {
   const h = harness({ tables: { property_photos: photoRows('p04', 2) } });
   await seedLead(h, {});
@@ -1346,7 +1364,7 @@ test('what the team wrote is in the conversation the assistant reads, so a later
   await requestVisit(h);
   await h.send(fromTeam('Does Saturday 11am work for you?', alertMessageId(h)));
 
-  await h.send(say('Saturday is fine, and can you tell me what is nearby?'));
+  await h.send(say('Saturday is fine, and do you have anything else in ECR?'));
 
   assert.ok(seen.some((m) => m.role === 'assistant' && m.content === 'Message from our team: Does Saturday 11am work for you?'));
 });
@@ -1733,4 +1751,711 @@ test('if the model cannot read the time, words that look like a day go to the te
 
   assert.match(h.toSales().at(-1).text, /tomorrow morning works/);
   assert.equal((await getLead(h.supabase, ID)).leadStage, 'site_visit_ready');
+});
+
+// ---- follow-ups: the bot tells the scheduler what the customer did ---------------------------
+
+const FU_CONFIG = { followupConsentVersion: 'f1', followupIntervalHours: 24, followupLaterHours: 48, followupDormantAfter: 2, followupDormantDays: 14, followupCloseAfter: 12, businessDays: [1, 2, 3, 4, 5, 6], businessOpenHour: 10, businessCloseHour: 19, businessTimeZone: 'Asia/Kolkata' };
+const WED_NOON = new Date('2026-10-07T06:30:00.000Z'); // Wednesday noon in India
+const FOLLOWUP_CALL = /WHEN to contact them again/;
+const PENDING = { id: 901, customer_id: ID, status: 'pending', scheduled_for: '2026-10-08T05:00:00.000Z', stage_at_schedule: 'interested', attempt_number: 1, is_test: false };
+
+// `timing` is what the model says about the customer's wording; `asked` counts model calls by kind.
+async function followupHarness({ timing = { kind: 'none' }, lead = {}, stage = 'interested', followups = [PENDING], config = {} } = {}) {
+  const asked = { timing: 0, agent: 0 };
+  const h = harness({
+    now: () => WED_NOON,
+    config: { ...FU_CONFIG, ...config },
+    generate: async (options) => {
+      if (FOLLOWUP_CALL.test(options.instructions ?? '')) { asked.timing++; return { text: JSON.stringify(timing) }; }
+      asked.agent++;
+      return { text: 'Sure, noted.' };
+    }
+  });
+  await seedLead(h, {}, stage);
+  Object.assign(h.supabase.tables.customer_leads.find((r) => r.customer_id === ID), { followup_state: 'active', followup_paused: false, followup_unanswered: 3, followup_consent_version: 'f1', ...lead });
+  h.supabase.tables.lead_followups = followups.map((f) => ({ ...f }));
+  return Object.assign(h, {
+    asked,
+    followupRows: (status) => h.rows('lead_followups').filter((r) => !status || r.status === status),
+    leadRow: () => h.rows('customer_leads').find((r) => r.customer_id === ID)
+  });
+}
+
+test('a message from an interested customer cancels the waiting follow-up and schedules the next one, 24 hours on', async () => {
+  const h = await followupHarness();
+  await h.send(say('what is the maintenance charge like in OMR flats?'));
+
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'cancelled_by_interaction');
+  assert.equal(h.followupRows().find((r) => r.id === 901).reason, 'customer_wrote');
+  assert.equal(h.followupRows('pending').length, 1);
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-08T06:30:00.000Z', 'Thursday noon');
+  assert.equal(h.followupRows('pending')[0].stage_at_schedule, 'interested');
+  assert.equal(h.leadRow().followup_unanswered, 0, 'the count of unanswered follow-ups starts again');
+  assert.equal(h.asked.timing, 0, 'nothing about timing in the message, so no model call for it');
+});
+
+test('follow-ups are off until a consent version is set: "stop" is handled as before and nothing is touched', async () => {
+  const h = await followupHarness({ config: { followupConsentVersion: undefined } });
+  await h.send(say('stop'));
+  assert.equal(h.asked.agent, 1, 'the assistant answered as it always did');
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'pending');
+  assert.equal(h.leadRow().followup_state, 'active');
+  assert.equal(h.asked.timing, 0);
+});
+
+test('"stop" ends follow-ups at once with a fixed confirmation: queue purged, stage not interested, the assistant not asked', async () => {
+  const h = await followupHarness();
+  await h.send(say('stop'));
+
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_OPTED_OUT);
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+  assert.equal(h.followupRows('pending').length, 0);
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'cancelled_by_interaction', 'cancelled the moment they wrote, before anything was read');
+  assert.equal(h.leadRow().lead_stage, 'not_interested');
+  assert.equal(h.asked.agent, 0);
+  assert.equal(h.asked.timing, 0, 'a plain stop needs no model');
+
+  // a later message gets answered normally, and no follow-up is scheduled again
+  await h.send(say('show me villas in ECR'));
+  assert.equal(h.followupRows('pending').length, 0);
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+});
+
+test('a worded opt-out is read by the model and treated the same way', async () => {
+  const h = await followupHarness({ timing: { kind: 'opt_out', date: null, time: null, part_of_day: null } });
+  await h.send(say("I'm not looking any more, please leave me alone"));
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_OPTED_OUT);
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+});
+
+test('"busy, talk later today" pauses the timer and asks what time, without the assistant answering as well', async () => {
+  const h = await followupHarness({ timing: { kind: 'ambiguous', date: null, time: null, part_of_day: null } });
+  await h.send(say('I am in a meeting, talk later today'));
+
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_CLARIFY);
+  assert.equal(h.toUser().length, 1, 'one reply, not two');
+  assert.equal(h.leadRow().followup_state, 'awaiting_time');
+  assert.equal(h.followupRows('pending').length, 0);
+  assert.equal(h.asked.agent, 0);
+
+  // they answer with a time: scheduled for exactly then, and confirmed
+  h.timing = null;
+});
+
+test('"message me at 5 PM" is scheduled for exactly 5pm and confirmed; the assistant is not asked', async () => {
+  const h = await followupHarness({ timing: { kind: 'time', date: null, time: '17:00', part_of_day: null } });
+  await h.send(say('message me at 5 PM'));
+
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Wed 7 Oct, 5 pm.');
+  assert.equal(h.followupRows('pending').length, 1);
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-07T11:30:00.000Z');
+  assert.equal(h.followupRows('pending')[0].requested_by_customer, true);
+  assert.equal(h.asked.agent, 0);
+});
+
+test('a time mixed into a search is not answered with a bare confirmation: the search is answered first', async () => {
+  const h = await followupHarness({ timing: { kind: 'time', date: null, time: '17:00', part_of_day: null } });
+  await h.send(say('show me 3BHK flats in OMR and message me at 5 PM'));
+  assert.equal(h.asked.agent, 1);
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Wed 7 Oct, 5 pm.');
+});
+
+test('a time asked for inside a longer message is confirmed after the normal reply', async () => {
+  const h = await followupHarness({ timing: { kind: 'time', date: null, time: '17:00', part_of_day: null } });
+  await h.send(say('message me at 5 PM, and what is the maintenance charge for OMR flats?'));
+
+  const replies = h.toUser();
+  assert.ok(replies.length >= 2, 'the question was answered, then the time confirmed');
+  assert.equal(replies.at(-1).text, 'Noted. I will message you on Wed 7 Oct, 5 pm.');
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-07T11:30:00.000Z');
+});
+
+test('a time asked for outside business hours is confirmed as the time it will really go', async () => {
+  const h = await followupHarness({ timing: { kind: 'time', date: null, time: '21:00', part_of_day: null } });
+  await h.send(say('message me at 9 PM'));
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Thu 8 Oct, 10 am.');
+});
+
+test('"later today" from a customer who is negotiating asks what time, as for anyone else, and the assistant does not answer as well', async () => {
+  const h = await followupHarness({ stage: 'negotiating', timing: { kind: 'ambiguous', date: null, time: null, part_of_day: null } });
+  await h.send(say('busy now, talk later today'));
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_CLARIFY);
+  assert.equal(h.leadRow().followup_state, 'awaiting_time');
+});
+
+test('customers who are negotiating or ready for a visit are asked about follow-ups too', async () => {
+  for (const stage of ['negotiating', 'site_visit_ready']) {
+    const h = await followupHarness({ stage, lead: { followup_consent_version: null }, followups: [] });
+    await h.send(say('what is the maintenance charge like in OMR flats?'));
+    assert.equal(h.toUser().filter((m) => ASKED.test(m.text)).length, 1, stage);
+  }
+});
+test('a day and time given while arranging a visit is a visit time, not a request to be contacted then', async () => {
+  let timingAsked = 0;
+  const h = harness({
+    config: FU_CONFIG,
+    tables: { visit_availability: [OPEN_RULES] },
+    generate: async (options) => {
+      if (FOLLOWUP_CALL.test(options.instructions ?? '')) { timingAsked++; return { text: '{"kind":"time","date":null,"time":"11:00","part_of_day":null}' }; }
+      if (TIME_ASK.test(options.instructions ?? '')) return { text: JSON.stringify({ date: tomorrow(), time: '11:00', cancel: false, unrelated: false }) };
+      return { text: 'Happy to help.' };
+    }
+  });
+  await requestVisit(h);
+  h.supabase.tables.customer_leads.find((r) => r.customer_id === ID).followup_consent_version = 'f1';
+  await h.send(say('tomorrow 11am please'));
+  assert.equal(timingAsked, 0);
+  assert.equal(h.rows('lead_followups').filter((r) => r.requested_by_customer).length, 0);
+});
+
+test('if follow-ups cannot be recorded (the table is missing), the customer is still answered as usual', async () => {
+  const h = await followupHarness();
+  const real = h.supabase.from;
+  const broken = { then: (resolve) => resolve({ data: null, error: { code: '42P01', message: 'relation "lead_followups" does not exist' } }) };
+  for (const m of ['select', 'update', 'insert', 'eq', 'lte', 'in', 'order', 'limit', 'maybeSingle']) broken[m] = () => broken;
+  h.supabase.from = (name) => (name === 'lead_followups' ? broken : real(name));
+  await h.send(say('what is the maintenance charge for OMR flats?'));
+  assert.ok(h.toUser().length >= 1, 'the customer got an answer');
+  assert.notEqual(h.toUser().at(-1).text, FALLBACK);
+});
+
+// ---- follow-ups: the buttons ------------------------------------------------------------------
+
+test('a follow-up carries Book Site Visit (for its property), Remind Me Later, and Not Looking Anymore', () => {
+  const withProperty = followupKeyboard({ propertyId: 'p04' }).inline_keyboard.flat();
+  assert.deepEqual(withProperty.map((b) => [b.text, b.callback_data]), [
+    ['📅 Book Site Visit', 'action:visit:p04'],
+    ['⏰ Remind Me Later', 'action:fu_later'],
+    ['❌ Not Looking Anymore', 'action:fu_stop']
+  ]);
+  // with no property to visit there is nothing to book, but there are still two buttons
+  assert.deepEqual(followupKeyboard({}).inline_keyboard.flat().map((b) => b.callback_data), ['action:fu_later', 'action:fu_stop']);
+});
+
+test('Remind Me Later moves the next follow-up 48 hours out, confirms it, and never calls the model', async () => {
+  const h = await followupHarness();
+  await h.send(tap('action:fu_later'));
+
+  assert.equal(h.followupRows('pending').length, 1);
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-09T06:30:00.000Z', 'Friday noon');
+  assert.equal(h.followupRows('pending')[0].requested_by_customer, true);
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'cancelled_by_interaction');
+  assert.equal(h.leadRow().followup_unanswered, 3, 'postponing is not engaging: the count of unanswered follow-ups is left alone');
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Fri 9 Oct, 12 pm.');
+  assert.equal(h.asked.agent + h.asked.timing, 0);
+  assert.equal(h.sent('answerCallbackQuery').length, 1, 'the button stops spinning');
+});
+
+test('Not Looking Anymore stops follow-ups, moves the lead to not interested, and confirms', async () => {
+  const h = await followupHarness();
+  await h.send(tap('action:fu_stop'));
+
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+  assert.equal(h.leadRow().lead_stage, 'not_interested');
+  assert.equal(h.followupRows('pending').length, 0);
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_OPTED_OUT);
+  assert.equal(h.asked.agent + h.asked.timing, 0);
+});
+
+test('any other tap is the customer being active: the waiting follow-up is replaced by one 24 hours on', async () => {
+  const h = await followupHarness();
+  await h.send(tap('action:save:p04'));
+
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'cancelled_by_interaction');
+  assert.equal(h.followupRows('pending').length, 1);
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-08T06:30:00.000Z');
+  assert.equal(h.leadRow().followup_unanswered, 0);
+});
+
+test('with follow-ups off, a stale Remind Me Later does nothing, but a stale Not Looking Anymore still stops them', async () => {
+  const h = await followupHarness({ config: { followupConsentVersion: undefined } });
+  await h.send(tap('action:fu_later'));
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'pending', 'untouched');
+  assert.equal(h.sent('answerCallbackQuery').at(-1).text, 'That is no longer available.');
+
+  await h.send(tap('action:fu_stop'));
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+  assert.equal(h.leadRow().lead_stage, 'not_interested');
+});
+
+test('a tap from a customer who has not agreed to the privacy notice does not touch follow-ups', async () => {
+  const h = await followupHarness({ config: { requireConsent: true } });
+  h.leadRow().consent_at = null;
+  await h.send(tap('action:fu_later'));
+  assert.equal(h.followupRows().find((r) => r.id === 901).status, 'pending');
+});
+
+// ---- follow-ups: asking for the customer's agreement -------------------------------------------
+
+const ASKED = /follow up with new matching properties and visit times/;
+const askButtons = (payload) => buttons(payload);
+
+test('an interested customer who has not agreed to follow-ups is asked once, with two buttons, and nothing is scheduled', async () => {
+  const h = await followupHarness({ lead: { followup_consent_version: null }, followups: [] });
+  await h.send(say('what is the maintenance charge like in OMR flats?'));
+
+  const ask = h.toUser().find((m) => ASKED.test(m.text));
+  assert.ok(ask, 'asked');
+  assert.match(ask.text, /at most once a day/);
+  assert.match(ask.text, /Mon to Sat, 10am to 7pm/);
+  assert.match(ask.text, /stop/i);
+  assert.deepEqual(askButtons(ask), ['action:fu_yes', 'action:fu_no']);
+  assert.equal(h.followupRows().length, 0, 'nothing is scheduled before they say yes');
+
+  // asked once only
+  await h.send(say('and what about parking?'));
+  assert.equal(h.toUser().filter((m) => ASKED.test(m.text)).length, 1);
+});
+
+test('Yes records their agreement with the date and the version, and schedules the first follow-up', async () => {
+  const h = await followupHarness({ lead: { followup_consent_version: null }, followups: [] });
+  await h.send(say('what is the maintenance charge like in OMR flats?'));
+  await h.send(tap('action:fu_yes'));
+
+  assert.equal(h.leadRow().followup_consent_version, 'f1');
+  assert.equal(h.leadRow().followup_consent_at, WED_NOON.toISOString());
+  assert.equal(h.leadRow().followup_state, 'active');
+  assert.equal(h.followupRows('pending').length, 1);
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-08T06:30:00.000Z');
+  assert.match(h.toUser().at(-1).text, /I will follow up/);
+  assert.match(h.toUser().at(-1).text, /stop/i);
+});
+
+test('No thanks stops follow-ups for good without touching their stage, and they are not asked again', async () => {
+  const h = await followupHarness({ lead: { followup_consent_version: null }, followups: [] });
+  await h.send(say('what is the maintenance charge like in OMR flats?'));
+  await h.send(tap('action:fu_no'));
+
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+  assert.equal(h.leadRow().followup_consent_version, null);
+  assert.equal(h.leadRow().lead_stage, 'interested', 'still interested, just not followed up');
+  assert.equal(h.followupRows().length, 0);
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_OPTED_OUT);
+  await h.send(say('show me 3BHK in OMR'));
+  assert.equal(h.toUser().filter((m) => ASKED.test(m.text)).length, 1);
+});
+
+test('nobody is asked who should not be: not interested yet, already agreed, already stopped, mid visit booking, or follow-ups off', async () => {
+  const cases = {
+    'not interested yet': { stage: 'initiated' },
+    'already agreed': { lead: { followup_consent_version: 'f1' } },
+    'already stopped': { lead: { followup_consent_version: null, followup_state: 'opted_out' } },
+    'follow-ups off': { lead: { followup_consent_version: null }, config: { followupConsentVersion: undefined } },
+    'the team paused them': { lead: { followup_consent_version: null, followup_paused: true } }
+  };
+  for (const [name, options] of Object.entries(cases)) {
+    const h = await followupHarness({ followups: [], ...options });
+    await h.send(say('what is the maintenance charge like in OMR flats?'));
+    assert.equal(h.toUser().filter((m) => ASKED.test(m.text)).length, 0, name);
+  }
+});
+
+test('the privacy notice describes follow-ups only when they are switched on', async () => {
+  const { privacyNotice } = await import('../src/telegram/consent.js');
+  const base = { businessName: 'Acme Homes', chatRetentionHours: 24 * 30, leadRetentionHours: 24 * 365 };
+  assert.doesNotMatch(privacyNotice(base), /follow-up/i);
+  const on = privacyNotice({ ...base, followupConsentVersion: 'f1', businessHours: 'Mon to Sat, 10am to 7pm IST' });
+  assert.match(on, /follow-up messages/i);
+  assert.match(on, /only if you say yes/i);
+  assert.match(on, /Mon to Sat, 10am to 7pm IST/);
+});
+
+// ---- follow-ups: /followups ---------------------------------------------------------------------
+
+const lastReply = (h) => h.toUser().at(-1);
+
+test('/followups is listed among the bot commands', () => {
+  assert.ok(COMMANDS.some((c) => c.command === 'followups'));
+});
+
+test('/followups when they have never said yes: says they are not on, and offers to turn them on', async () => {
+  const h = await followupHarness({ lead: { followup_consent_version: null }, followups: [] });
+  await h.send(say('/followups'));
+  const reply = lastReply(h);
+  assert.match(reply.text, /Follow-ups are not turned on/);
+  assert.match(reply.text, /at most once a day, Mon to Sat, 10am to 7pm/);
+  assert.deepEqual(buttons(reply), ['action:fu_yes']);
+});
+
+test('/followups when on: says so, shows the next one, and offers to turn them off', async () => {
+  const h = await followupHarness();
+  await h.send(say('/followups'));
+  const reply = lastReply(h);
+  assert.match(reply.text, /Follow-ups are on/);
+  assert.match(reply.text, /Next follow-up: Thu 8 Oct, 10:30 am/);
+  assert.match(reply.text, /stop/i);
+  assert.deepEqual(buttons(reply), ['action:fu_no']);
+
+  // nothing waiting: no "next" line
+  const none = await followupHarness({ followups: [] });
+  await none.send(say('/followups'));
+  assert.doesNotMatch(lastReply(none).text, /Next follow-up/);
+});
+
+test('/followups when they said no: they can change their mind, and nothing else about them changes', async () => {
+  const h = await followupHarness({ lead: { followup_consent_version: null, followup_state: 'opted_out' }, followups: [] });
+  await h.send(say('/followups'));
+  assert.match(lastReply(h).text, /Follow-ups are off/);
+  assert.deepEqual(buttons(lastReply(h)), ['action:fu_yes']);
+
+  await h.send(tap('action:fu_yes'));
+  assert.equal(h.leadRow().followup_state, 'active');
+  assert.equal(h.leadRow().followup_consent_version, 'f1');
+  assert.equal(h.leadRow().lead_stage, 'interested');
+  assert.equal(h.followupRows('pending').length, 1, 'the first follow-up is scheduled again');
+});
+
+test('/followups when a lead stopped answering: says they were paused, and turning on starts them afresh', async () => {
+  const h = await followupHarness({ lead: { followup_state: 'closed_unresponsive', followup_unanswered: 12 }, followups: [] });
+  await h.send(say('/followups'));
+  assert.match(lastReply(h).text, /paused because earlier ones went unanswered/);
+  await h.send(tap('action:fu_yes'));
+  assert.equal(h.leadRow().followup_state, 'active');
+  assert.equal(h.leadRow().followup_unanswered, 0);
+});
+
+test('/followups turns follow-ups off from the button, without changing their stage', async () => {
+  const h = await followupHarness();
+  await h.send(say('/followups'));
+  await h.send(tap('action:fu_no'));
+  assert.equal(h.leadRow().followup_state, 'opted_out');
+  assert.equal(h.leadRow().lead_stage, 'interested');
+  assert.equal(h.followupRows('pending').length, 0);
+});
+
+test('/followups with the feature off says it is not available, and offers nothing', async () => {
+  const h = await followupHarness({ config: { followupConsentVersion: undefined } });
+  await h.send(say('/followups'));
+  assert.match(lastReply(h).text, /not available right now/);
+  assert.deepEqual(buttons(lastReply(h)), []);
+});
+
+test('/followups asks for the privacy agreement first when they have not given it', async () => {
+  const h = await followupHarness({ config: { requireConsent: true } });
+  h.leadRow().consent_at = null;
+  await h.send(say('/followups'));
+  assert.match(lastReply(h).text, /Before we start/);
+});
+
+// ---- naming a listing by its title -----------------------------------------------------------
+
+const SHOWN_FIVE = [
+  { id: 'p15', title: 'Compact 1BHK Starter Flat', location: 'Perumbakkam, Chennai' },
+  { id: 'p04', title: 'High-Rise 2BHK Apartment near Tech Parks', location: 'Navalur, OMR, Chennai' },
+  { id: 'p16', title: '3-Storey Multi-Family Rental House', location: 'Adyar, Chennai' },
+  { id: 'p03', title: 'Signature 4BHK Sky Mansion', location: 'Anna Nagar West, Chennai' },
+  { id: 'p06', title: 'Sea-Facing 5BHK Independent Villa', location: 'Uthandi, ECR, Chennai' }
+];
+
+test('a customer who types a listing\'s title means that listing, however many cards are on screen', () => {
+  assert.equal(referenced('High-Rise 2BHK Apartment near Tech Parks', SHOWN_FIVE).property?.id, 'p04');
+  assert.equal(referenced('high rise 2bhk apartment', SHOWN_FIVE).property?.id, 'p04');
+  assert.equal(referenced('tell me about the Sky Mansion', SHOWN_FIVE).property?.id, 'p03');
+  assert.equal(referenced('is the sea facing villa still available', SHOWN_FIVE).property?.id, 'p06');
+  assert.equal(referenced('Compact 1BHK Starter Flat', SHOWN_FIVE).property?.id, 'p15');
+});
+
+test('ordinals, numbers and places still work, and a message that names nothing in particular is still ambiguous', () => {
+  assert.equal(referenced('the second one', SHOWN_FIVE).property?.id, 'p04');
+  assert.equal(referenced('number 4', SHOWN_FIVE).property?.id, 'p03');
+  assert.equal(referenced('the one in Uthandi', SHOWN_FIVE).property?.id, 'p06');
+  assert.ok(referenced('is it available?', SHOWN_FIVE).ambiguous);
+  // words several listings share do not pick one
+  assert.ok(referenced('the apartment or the flat', SHOWN_FIVE).ambiguous);
+  assert.ok(referenced('2bhk', [{ id: 'a', title: 'Corner 2BHK Flat', location: 'X' }, { id: 'b', title: 'Garden 2BHK Flat', location: 'Y' }]).ambiguous);
+});
+
+test('typing a listing\'s title after the cards are shown is answered about that listing, not "which one do you mean?"', async () => {
+  const h = harness({ route: '{"label":"availability","topic":null}' });
+  await seedLead(h, {}, 'interested');
+  await setBotState(h.supabase, ID, { shown: SHOWN_FIVE.map((p) => ({ ...p, priceDisplay: '₹1', photoCount: 0 })), scope: 'on_topic' });
+  await h.send(say('High-Rise 2BHK Apartment near Tech Parks'));
+  const reply = h.toUser().at(-1).text;
+  assert.doesNotMatch(reply, /Which one do you mean/);
+  assert.match(reply, /High-Rise 2BHK Apartment near Tech Parks is listed as Under construction/);
+});
+
+// ---- the property being discussed ------------------------------------------------------------
+
+const ON_SCREEN = ['p03', 'p04', 'p06', 'p09', 'p11'];
+async function withCardsOnScreen(h) {
+  await seedLead(h, {}, 'interested');
+  const views = ON_SCREEN.map((id) => properties.find((p) => p.property_id === id)).map((p) => ({ id: p.property_id, title: p.title, location: p.location, priceDisplay: '₹1', photoCount: 0 }));
+  await setBotState(h.supabase, ID, { shown: views, scope: 'on_topic' });
+}
+
+test('after the assistant describes one listing, "I want to visit" means that listing, and the button is sent', async () => {
+  let turn = 0;
+  const h = harness({
+    generate: async ({ tools, prepareStep }) => {
+      turn += 1;
+      if (turn === 1) {
+        await tools.get_property.execute({ position: 2 });
+        return { text: 'This property is available. Would you like to request a site visit for this property?' };
+      }
+      // the assistant promises a button; the bot then insists it really sends one
+      if (!prepareStep) return { text: 'Tap the Confirm site visit button below to request a visit.' };
+      await tools.request_site_visit.execute({});
+      return { text: 'Here is the button.' };
+    }
+  });
+  await withCardsOnScreen(h);
+
+  await h.send(say('hmm, what do you think of the second one?'));
+  await h.send(say('sure, what time can i visit.'));
+
+  const prompt = h.toUser().find((m) => buttons(m).includes('action:visit:p04'));
+  assert.ok(prompt, 'a Confirm site visit button for the listing they were talking about');
+  assert.notEqual(h.toUser().at(-1).text, 'Which property would you like to visit?');
+});
+
+test('a vague message means the property being discussed; once new cards are shown, it no longer does', async () => {
+  const focus = { id: 'p04', title: 'High-Rise 2BHK Apartment near Tech Parks', location: 'Navalur, OMR, Chennai' };
+  assert.equal(referenced('is it available?', SHOWN_FIVE, focus).property?.id, 'p04');
+  assert.ok(referenced('is it available?', SHOWN_FIVE, null).ambiguous);
+  // naming another listing still wins over the one being discussed
+  assert.equal(referenced('what about the Sky Mansion?', SHOWN_FIVE, focus).property?.id, 'p03');
+
+  const h = harness();
+  await withCardsOnScreen(h);
+  await setBotState(h.supabase, ID, { focus });
+  await h.send(tap('action:browse:residential'));
+  assert.equal((await getLead(h.supabase, ID)).botState.focus, null, 'a new set of cards replaces what was being discussed');
+});
+
+// ---- more listing details: rooms, outdoor space, utilities, security, pets ----------------------------
+
+// A customer looking at one listing asks about it.
+async function askAbout(propertyId, question, { route = null, tables = {} } = {}) {
+  const h = harness({ route, tables });
+  await seedLead(h, {}, 'interested');
+  const row = properties.find((p) => p.property_id === propertyId);
+  await setBotState(h.supabase, ID, { shown: [{ id: row.property_id, title: row.title, location: row.location, priceDisplay: '₹1', photoCount: 0 }], scope: 'on_topic' });
+  await h.send(say(question));
+  return h;
+}
+const replyOf = (h) => h.toUser().at(-1).text;
+
+test('room sizes are answered from the listing, and a general "size" question is still about the area', async () => {
+  const rooms = await askAbout('p03', 'how big is the master bedroom?');
+  assert.match(replyOf(rooms), /Master bedroom size: 18 x 16 ft/);
+
+  const living = await askAbout('p03', 'what is the size of the living room?');
+  assert.match(replyOf(living), /Living room size: 24 x 18 ft/);
+  assert.match(replyOf(living), /Kitchen size: 14 x 12 ft/, 'the rooms the listing gives are listed together');
+
+  // "size" on its own is still the built-up area, not room sizes
+  const size = await askAbout('p03', 'what is the size?');
+  assert.doesNotMatch(replyOf(size), /Master bedroom size/);
+});
+
+test('a garden, terrace or balcony is answered from the listing, including when the answer is no', async () => {
+  const villa = await askAbout('p06', 'does the villa have a garden?');
+  assert.match(replyOf(villa), /Garden: Yes, landscaped lawn on the plot/);
+  assert.match(replyOf(villa), /Terrace: 600 sq ft/);
+  assert.match(replyOf(villa), /Balcony: Sea-facing balcony/);
+
+  const mansion = await askAbout('p03', 'is there a garden?');
+  assert.match(replyOf(mansion), /Garden: No/, 'a recorded "no" is an answer, not a gap');
+  assert.equal(mansion.rows('knowledge_gaps').length, 0);
+});
+
+test('utilities, security and pets are answered from the listing', async () => {
+  assert.match(replyOf(await askAbout('p03', 'what is the water supply like?')), /Water supply: Corporation water and borewell/);
+  const security = replyOf(await askAbout('p03', 'is there any security or cctv?'));
+  assert.match(security, /Gated community: Yes/);
+  assert.match(security, /CCTV: Yes/);
+  assert.match(replyOf(await askAbout('p06', 'are pets allowed?')), /Pets allowed: No/);
+  assert.match(replyOf(await askAbout('p03', 'can I keep a dog?')), /Pets allowed: Yes/);
+});
+
+test('a detail the listing does not give is not guessed: the bot says so, saves the question, and tells the team', async () => {
+  // p04 has no garden, room or pet details
+  for (const [question, topic] of [['is there a garden?', 'outdoor'], ['how big is the living room?', 'rooms'], ['are pets allowed?', 'pets']]) {
+    const h = await askAbout('p04', question);
+    assert.match(replyOf(h), /does not mention/, question);
+    const [gap] = h.rows('knowledge_gaps');
+    assert.equal(gap.topic, topic, question);
+    assert.equal(gap.property_id, 'p04');
+    assert.ok(h.rows('handoffs').length >= 1, 'the team is told');
+  }
+});
+
+test('once an owner approves an answer for a missing detail, it is served to the next customer', async () => {
+  const h = await askAbout('p04', 'is there a garden?', {
+    tables: { knowledge_entries: [{ id: 1, scope: 'property', property_id: 'p04', topic: 'outdoor', answer: 'There is a landscaped podium garden on the third floor.', active: true, served_count: 0, keywords: [] }] }
+  });
+  assert.equal(replyOf(h), 'There is a landscaped podium garden on the third floor.');
+  assert.equal(h.rows('knowledge_gaps').length, 0);
+});
+
+// ---- a partial answer must not hide what is missing ---------------------------------------------------
+
+test('when only part of what was asked is on the listing, the bot says what is missing, saves the question, then gives what it has', async () => {
+  // p16 gives a living room size and a balcony, but no garden and no kitchen size
+  const garden = await askAbout('p16', 'is there a garden?');
+  assert.match(replyOf(garden), /does not mention a garden/);
+  assert.match(replyOf(garden), /Balcony: One small balcony/, 'what it does know is still given');
+  assert.equal(garden.rows('knowledge_gaps')[0].topic, 'outdoor');
+  assert.equal(garden.rows('knowledge_gaps')[0].property_id, 'p16');
+  assert.ok(garden.rows('handoffs').length >= 1, 'the team is told');
+
+  const kitchen = await askAbout('p16', 'how big is the kitchen?');
+  assert.match(replyOf(kitchen), /does not mention the kitchen size/);
+  assert.match(replyOf(kitchen), /Living room size: 11 x 10 ft/);
+  assert.equal(kitchen.rows('knowledge_gaps')[0].topic, 'rooms');
+});
+
+test('asking about something the listing does give is just answered, with no gap', async () => {
+  const h = await askAbout('p16', 'any balcony?');
+  assert.match(replyOf(h), /Balcony: One small balcony/);
+  assert.doesNotMatch(replyOf(h), /does not mention/);
+  assert.equal(h.rows('knowledge_gaps').length, 0);
+});
+
+test('an owner-approved answer settles a partly answered question', async () => {
+  const h = await askAbout('p16', 'is there a garden?', {
+    tables: { knowledge_entries: [{ id: 1, scope: 'property', property_id: 'p16', topic: 'outdoor', answer: 'There is a small shared garden at the back of the building.', active: true, served_count: 0, keywords: [] }] }
+  });
+  assert.equal(replyOf(h), 'There is a small shared garden at the back of the building.');
+  assert.equal(h.rows('knowledge_gaps').length, 0);
+});
+
+test('"the 4th bedroom" is a question about room sizes', async () => {
+  const h = await askAbout('p06', 'how big is the 4th bedroom?');
+  assert.equal(h.rows('knowledge_gaps')[0]?.topic, 'rooms');
+});
+
+test('"what is nearby?" and "is there a metro station nearby?" are answered from the area note, when there is one', async () => {
+  const note = { id: 1, scope: 'area', area: 'East Tambaram', topic: 'nearby_places', answer: 'East Tambaram is close to Tambaram railway station.', active: true, served_count: 0, keywords: [] };
+  for (const question of ['what is nearby?', 'what is near this flat?', 'is there a metro station nearby?', 'any schools or hospitals around here?']) {
+    const h = await askAbout('p16', question, { tables: { knowledge_entries: [note] } });
+    assert.equal(replyOf(h), 'East Tambaram is close to Tambaram railway station.', question);
+  }
+  // with no note, it says it has no area guide and saves the question for the owner
+  const none = await askAbout('p16', 'what is nearby?');
+  assert.match(replyOf(none), /do not have area guides/);
+  assert.equal(none.rows('knowledge_gaps')[0].topic, 'nearby_places');
+});
+
+test('names read well: acronyms are capitalised', async () => {
+  const { humanize } = await import('../src/propertyView.js');
+  assert.equal(humanize('cctv'), 'CCTV');
+  assert.equal(humanize('rera_id'), 'RERA id');
+  assert.equal(humanize('cmda_approved'), 'CMDA approved');
+  assert.equal(humanize('power_supply'), 'Power supply');
+});
+
+test('an ordinal that belongs to a room or a floor is not a choice between cards', () => {
+  const one = [SHOWN_FIVE[1]];
+  assert.equal(referenced('how big is the 4th bedroom?', one).property?.id, 'p04', 'one card on screen, so it is that one');
+  assert.equal(referenced('is the second bedroom big?', SHOWN_FIVE, SHOWN_FIVE[1]).property?.id, 'p04', 'the one being discussed');
+  assert.ok(referenced('what is on the first floor?', SHOWN_FIVE).ambiguous, 'no card is picked by "first floor"');
+  // and the real ordinals still work
+  assert.equal(referenced('the second one', SHOWN_FIVE).property?.id, 'p04');
+  assert.equal(referenced('tell me about the 3rd property', SHOWN_FIVE).property?.id, 'p16');
+  assert.equal(referenced('the second', SHOWN_FIVE).property?.id, 'p04');
+});
+
+test('a field hidden on the board is treated as missing, even though the listing says it', async () => {
+  const shown = await askAbout('p16', 'any balcony?');
+  assert.match(replyOf(shown), /Balcony: One small balcony/);
+
+  const hidden = await askAbout('p16', 'any balcony?', { tables: { property_details: [{ property_id: 'p16', details: {}, hidden_fields: ['balcony'], sample_fields: [] }] } });
+  assert.match(replyOf(hidden), /does not mention/);
+  assert.doesNotMatch(replyOf(hidden), /small balcony/);
+  assert.equal(hidden.rows('knowledge_gaps')[0].topic, 'outdoor', 'the question is saved for an owner to answer');
+});
+
+test('a request for a time that cannot be worked out is asked about, not guessed, and the answer is then scheduled exactly', async () => {
+  const h = await followupHarness({ timing: { kind: 'time' } });
+  await h.send(say('message me sometime next month'));
+
+  assert.equal(h.toUser().at(-1).text, FOLLOWUP_ASK_WHEN);
+  assert.equal(h.leadRow().followup_state, 'awaiting_time');
+  assert.equal(h.followupRows('pending').length, 0, 'nothing is scheduled until they say when');
+  assert.equal(h.asked.agent, 0);
+
+  await h.send(say('tomorrow at 4:30 PM'));
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-08T11:00:00.000Z');
+  assert.equal(h.leadRow().followup_state, 'active');
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Thu 8 Oct, 4:30 pm.');
+});
+
+test('an open request does not change the confirmation: a time they asked for is kept', async () => {
+  const h = await followupHarness({ timing: { kind: 'time' } });
+  h.supabase.tables.handoffs = [{ id: 5, customer_id: ID, status: 'open', kind: 'visit', summary: 'Site visit', is_test: false, created_at: '2026-10-07T06:00:00.000Z' }];
+  await h.send(say('message me at 5 PM'));
+  assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Wed 7 Oct, 5 pm.');
+  assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-07T11:30:00.000Z');
+});
+
+// ---- a time that cannot become a follow-up: say so, and pass it on when the team owns the conversation -------------------
+
+const TEAM_OWNED = 'Noted. Our team is already in touch about your request, so I have passed on that you would like to hear from them on Wed 7 Oct, 5 pm. They will contact you here.';
+
+test('a customer whose follow-ups the team has paused says "message me at 5 PM": the team is told the time, and the assistant does not answer something else', async () => {
+  for (const [name, options] of Object.entries({ 'paused by the team': { lead: { followup_paused: true } } })) {
+    const h = await followupHarness({ timing: { kind: 'time' }, followups: [], ...options });
+    await h.send(say('message me at 5 PM'));
+    assert.equal(h.toUser().at(-1).text, TEAM_OWNED, name);
+    assert.equal(h.asked.agent, 0, `${name}: the assistant is not asked`);
+    assert.equal(h.followupRows().length, 0, `${name}: no automated follow-up`);
+    const request = h.rows('handoffs').find((r) => r.kind === 'callback');
+    assert.ok(request, `${name}: a call back request`);
+    assert.match(request.summary, /Asked to be contacted on Wed 7 Oct, 5 pm/);
+    assert.ok(h.toSales().some((m) => /Wed 7 Oct, 5 pm/.test(m.text)), `${name}: the sales desk is alerted`);
+  }
+});
+
+test('a customer who has not turned follow-ups on, or has stopped them, is told how, not given an unrelated answer', async () => {
+  const off = await followupHarness({ timing: { kind: 'time' }, followups: [], lead: { followup_consent_version: null } });
+  await off.send(say('message me at 5 PM'));
+  assert.match(off.toUser().at(-1).text, /Send \/followups to turn them on/);
+  assert.equal(off.asked.agent, 0);
+
+  const stopped = await followupHarness({ timing: { kind: 'time' }, followups: [], lead: { followup_state: 'opted_out' } });
+  await stopped.send(say('message me at 5 PM'));
+  assert.match(stopped.toUser().at(-1).text, /switched off.*\/followups/);
+  assert.equal(stopped.asked.agent, 0);
+});
+
+test('someone who has not said what they are looking for is asked, not told that follow-ups are impossible', async () => {
+  const h = await followupHarness({ timing: { kind: 'time' }, followups: [], stage: 'initiated' });
+  await h.send(say('message me at 5 PM'));
+  assert.match(h.toUser().at(-1).text, /First tell me what you are looking for/);
+  assert.doesNotMatch(h.toUser().at(-1).text, /cannot send messages/i);
+  assert.equal(h.followupRows().length, 0);
+  assert.equal(h.rows('handoffs').length, 0, 'the team is not bothered');
+});
+
+test('someone who has left is answered as usual', async () => {
+  const h = await followupHarness({ timing: { kind: 'time' }, followups: [], stage: 'not_interested' });
+  await h.send(say('message me at 5 PM'));
+  assert.ok(h.asked.agent >= 1);
+  assert.equal(h.followupRows().length, 0);
+});
+
+test('Remind Me Later does not bring a slow lead back, and a lead whose sequence ended is told follow-ups are off, not left in silence', async () => {
+  const slow = await followupHarness({ lead: { followup_state: 'dormant', followup_unanswered: 5 } });
+  await slow.send(tap('action:fu_later'));
+  assert.equal(slow.leadRow().followup_state, 'dormant', 'still slow');
+  assert.equal(slow.leadRow().followup_unanswered, 5);
+  assert.equal(slow.followupRows('pending')[0].scheduled_for, '2026-10-09T06:30:00.000Z', 'but the time they asked for is kept');
+
+  const ended = await followupHarness({ lead: { followup_state: 'closed_unresponsive', followup_unanswered: 12 }, followups: [] });
+  await ended.send(tap('action:fu_later'));
+  assert.equal(ended.followupRows().length, 0);
+  assert.match(ended.toUser().at(-1).text, /switched off.*\/followups/);
+});
+
+test('a customer who asked to visit, or is negotiating, who says "message me at 5 PM" is scheduled like anyone else', async () => {
+  for (const stage of ['site_visit_ready', 'negotiating']) {
+    const h = await followupHarness({ timing: { kind: 'time' }, followups: [], stage });
+    await h.send(say('message me at 5 PM'));
+    assert.equal(h.toUser().at(-1).text, 'Noted. I will message you on Wed 7 Oct, 5 pm.', stage);
+    assert.equal(h.followupRows('pending')[0].scheduled_for, '2026-10-07T11:30:00.000Z', stage);
+    assert.equal(h.followupRows('pending')[0].stage_at_schedule, stage);
+  }
 });

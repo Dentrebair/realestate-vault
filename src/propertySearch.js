@@ -3,6 +3,7 @@ import { config } from './config.js';
 import { recordEvent, stripNulls } from './leadMemory.js';
 import { findMatches } from './matching.js';
 import { toPropertyView } from './propertyView.js';
+import { getDetails, mergeDetails, withDetails } from './propertyDetails.js';
 
 // Explicit columns: never `select *`, so large columns (embeddings) are not pulled on every search.
 const COLUMNS = 'property_id,title,category,location,status,price_inr,metadata,raw_listing_text';
@@ -57,10 +58,11 @@ export async function searchProperties(supabase, filters) {
 
   // "Anything else?" leaves out what the customer was just shown. If that leaves nothing but the listing was
   // there, the answer is "that is the only one", never the same card again.
+  const listings = await withDetails(supabase, data);
   const skip = new Set(filters.excludeIds ?? []);
-  let found = findMatches(skip.size ? data.filter((row) => !skip.has(row.property_id)) : data, filters);
+  let found = findMatches(skip.size ? listings.filter((row) => !skip.has(row.property_id)) : listings, filters);
   if (skip.size && !found.matches.length && !found.recommendations.length) {
-    const all = findMatches(data, filters);
+    const all = findMatches(listings, filters);
     if (all.matches.length || all.recommendations.length) found = { ...found, outcome: 'only_already_shown' };
   }
   const page = found.matches.slice(filters.offset, filters.offset + filters.limit);
@@ -111,5 +113,9 @@ export async function getProperty(supabase, propertyId) {
     error.statusCode = 502;
     throw error;
   }
-  return data ? { row: data, view: toPropertyView(data) } : null;
+  if (!data) return null;
+  // Details staff added on the board are laid over what the listing itself says.
+  const staff = await getDetails(supabase, propertyId);
+  const row = mergeDetails(data, staff?.details, staff?.hidden);
+  return { row, view: toPropertyView(row) };
 }

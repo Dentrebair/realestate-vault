@@ -37,7 +37,7 @@ export function welcome(name) {
 
 export function visitRecorded(title, businessHours) {
   return (
-    `✅ Site visit request noted for ${title}.\n` +
+    `Site visit request noted for ${title}.\n` +
     `Our team will confirm a time shortly (${businessHours}).`
   );
 }
@@ -61,7 +61,7 @@ export function photosAnswer(items) {
       : `• ${title}: no photos yet.`
   );
   const anyMissing = items.some((i) => i.count === 0);
-  const tail = anyMissing ? '\n\nThe best way to see a property without photos is a site visit. Tap Book Site Visit on its card.' : '';
+  const tail = anyMissing ? '\n\nThe best way to see a property without photos is a site visit. Tap Book site visit on its card.' : '';
   return `${lines.join('\n')}${tail}`;
 }
 

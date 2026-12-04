@@ -57,7 +57,7 @@ export const leadMemorySchema = z.preprocess(
   )
 );
 
-// ---- reads --------------------------------------------------------------------------------
+// Reads
 
 export async function getLead(supabase, customerId) {
   const row = await fetchLeadRow(supabase, customerId);
@@ -74,7 +74,7 @@ async function fetchLeadRow(supabase, customerId) {
   return data;
 }
 
-// ---- writes -------------------------------------------------------------------------------
+// Writes
 
 // Saves what the Lead told us. Only the fields that are sent change; the stage is never reset.
 export async function upsertLeadMemory(supabase, payload, { actor = 'api' } = {}) {
@@ -240,7 +240,7 @@ export async function recordEvent(
   if (error) throw upstream(error);
 }
 
-// ---- mapping ------------------------------------------------------------------------------
+// Mapping
 
 function toLeadPatch(p, existing) {
   const patch = {

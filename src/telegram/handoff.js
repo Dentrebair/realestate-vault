@@ -20,7 +20,7 @@ export const staffIds = (config) =>
   config.staffTelegramIds?.length ? config.staffTelegramIds : config.salesDeskChatId > 0 ? [config.salesDeskChatId] : [];
 
 const HEADINGS = {
-  visit: '🔔 <b>Site visit requested</b>',
+  visit: '📅 <b>Site visit requested</b>',
   callback: '📞 <b>Asked to talk to the team</b>',
   offer: '💰 <b>Price offer</b>',
   question: '❓ <b>Question the assistant could not answer</b>'
@@ -52,7 +52,7 @@ function alertText({ lead, kind, summary, property, handoff }) {
   ].filter(Boolean).join('\n');
 }
 
-const resolveKeyboard = (id) => ({ inline_keyboard: [[{ text: '✅ Mark resolved', callback_data: `action:resolve:${id}` }]] });
+const resolveKeyboard = (id) => ({ inline_keyboard: [[{ text: 'Mark resolved', callback_data: `action:resolve:${id}` }]] });
 
 // Returns { handoff, alerted }: the request kept on the board (null before sql/007) and whether the team was told.
 export async function raiseHandoff({ deps, lead, kind, summary, property = null }) {
@@ -68,7 +68,7 @@ export async function raiseHandoff({ deps, lead, kind, summary, property = null 
   // A follow-up on a request the team has already been told about: show it under the original alert.
   const followUp = handoff && !opened.created && handoff.alertMessageId;
   const text = followUp
-    ? `➕ <b>${esc(lead.displayName ?? 'Customer')}</b> · #${handoff.id}\n${esc(summary)}`
+    ? `<b>${esc(lead.displayName ?? 'Customer')}</b> · #${handoff.id}\n${esc(summary)}`
     : alertText({ lead, kind, summary, property, handoff });
   const sent = await notifySales(api, config.salesDeskChatId, text, {
     ...(handoff && !followUp ? { reply_markup: resolveKeyboard(handoff.id) } : {}),
@@ -105,7 +105,7 @@ export async function replyToCustomer({ deps, handoff, text, by, via }) {
   let reason = null;
   if (chatId) {
     try {
-      await api.sendMessage(chatId, `📩 <b>Message from our team</b>\n${esc(body)}`, { parse_mode: 'HTML' });
+      await api.sendMessage(chatId, `<b>Message from our team</b>\n${esc(body)}`, { parse_mode: 'HTML' });
       delivered = true;
     } catch (error) {
       reason = error.description ?? error.message;
@@ -123,7 +123,7 @@ export async function replyToCustomer({ deps, handoff, text, by, via }) {
 
   // A reply written on the board is shown to the team on Telegram too, under the original alert.
   if (via === 'board' && config.salesDeskChatId) {
-    await notifySales(api, config.salesDeskChatId, `💬 <b>${esc(by ?? 'The board')}</b> replied on the board · #${handoff.id}\n${esc(body)}`, {
+    await notifySales(api, config.salesDeskChatId, `<b>${esc(by ?? 'The board')}</b> replied on the board · #${handoff.id}\n${esc(body)}`, {
       reply_parameters: handoff.alertMessageId ? { message_id: handoff.alertMessageId, allow_sending_without_reply: true } : undefined
     });
   }
@@ -150,7 +150,7 @@ export async function staffReply(ctx, deps) {
   const result = await replyToCustomer({ deps, handoff, text: ctx.message.text, by: `telegram:${ctx.from.id}`, via: 'telegram' });
   await ctx.reply(
     result.delivered
-      ? `✅ Sent. Request #${handoff.id} now waits for the customer.`
+      ? `Sent. Request #${handoff.id} now waits for the customer.`
       : `⚠️ Saved on request #${handoff.id}, but not delivered: ${result.reason}`,
     { reply_parameters: { message_id: ctx.message.message_id } }
   );
@@ -163,7 +163,7 @@ export async function relayCustomer({ deps, lead, text }) {
   const handoff = await awaitingCustomer(supabase, lead.customerId).catch(() => null);
   if (!handoff) return null;
 
-  const sent = await notifySales(api, config.salesDeskChatId, `💬 <b>${esc(lead.displayName ?? 'Customer')}</b> · #${handoff.id}\n${esc(text)}`, {
+  const sent = await notifySales(api, config.salesDeskChatId, `<b>${esc(lead.displayName ?? 'Customer')}</b> · #${handoff.id}\n${esc(text)}`, {
     reply_parameters: handoff.alertMessageId ? { message_id: handoff.alertMessageId, allow_sending_without_reply: true } : undefined
   });
   await addMessage(supabase, handoff.id, {

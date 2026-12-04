@@ -16,9 +16,9 @@ export function renderCard(view, { maxLength } = {}) {
 
 function buildCard(view, highlightCount) {
   const tags = {
-    recommendation: '💡 <b>Close option</b>',
-    saved: '⭐ <b>Your shortlist</b>',
-    match: '✅ <b>Matches your requirements</b>'
+    recommendation: '<b>Close option</b>',
+    saved: '<b>Your shortlist</b>',
+    match: '<b>Matches your requirements</b>'
   };
   const lines = [
     tags[view.kind] ?? tags.match,
@@ -44,8 +44,8 @@ function buildCard(view, highlightCount) {
 
 // `photo` is { index, total } when the card is a photo with a gallery: a second row steps through it.
 export function cardKeyboard(propertyId, { saved = false, photo = null } = {}) {
-  const keyboard = new InlineKeyboard().text('📅 Book Site Visit', `action:visit:${propertyId}`);
-  if (saved) keyboard.text('✅ Saved (remove)', `action:unsave:${propertyId}`);
+  const keyboard = new InlineKeyboard().text('📅 Book site visit', `action:visit:${propertyId}`);
+  if (saved) keyboard.text('⭐ Saved (remove)', `action:unsave:${propertyId}`);
   else keyboard.text('⭐ Shortlist', `action:save:${propertyId}`);
 
   if (photo && photo.total > 1) {
@@ -60,7 +60,7 @@ export function cardKeyboard(propertyId, { saved = false, photo = null } = {}) {
 }
 
 export function moreKeyboard() {
-  return new InlineKeyboard().text('➡️ Show more', 'action:more');
+  return new InlineKeyboard().text('Show more', 'action:more');
 }
 
 export function browseKeyboard() {
@@ -74,22 +74,22 @@ export function browseKeyboard() {
     .text('🏭 Industrial', 'action:browse:industrial');
 }
 
-// The buttons under a follow-up. Book Site Visit is only there when the message is about a property that can be visited.
+// The buttons under a follow-up. Book site visit is only there when the message is about a property that can be visited.
 export function followupKeyboard({ propertyId, gallery = false } = {}) {
   const keyboard = new InlineKeyboard();
-  if (propertyId) keyboard.text('📅 Book Site Visit', `action:visit:${propertyId}`).row();
-  if (propertyId && gallery) keyboard.text('🖼 View Gallery', `action:gal:${propertyId}`).row();
-  return keyboard.text('⏰ Remind Me Later', 'action:fu_later').row().text('❌ Not Looking Anymore', 'action:fu_stop');
+  if (propertyId) keyboard.text('📅 Book site visit', `action:visit:${propertyId}`).row();
+  if (propertyId && gallery) keyboard.text('View gallery', `action:gal:${propertyId}`).row();
+  return keyboard.text('Remind me later', 'action:fu_later').row().text('Not looking anymore', 'action:fu_stop');
 }
 
 // The one-time question before any follow-up is sent.
 export function followupConsentKeyboard() {
-  return new InlineKeyboard().text('✅ Yes, follow up', 'action:fu_yes').text('No thanks', 'action:fu_no');
+  return new InlineKeyboard().text('Yes, follow up', 'action:fu_yes').text('No thanks', 'action:fu_no');
 }
 
 // The button under /followups: turn them off when they are on, on when they are not.
 export function followupSettingKeyboard(on) {
-  return on ? new InlineKeyboard().text('🔕 Turn off follow-ups', 'action:fu_no') : new InlineKeyboard().text('🔔 Turn on follow-ups', 'action:fu_yes');
+  return on ? new InlineKeyboard().text('Turn off follow-ups', 'action:fu_no') : new InlineKeyboard().text('Turn on follow-ups', 'action:fu_yes');
 }
 
 // A single confirmation prompt, used when the Lead says they want to visit.

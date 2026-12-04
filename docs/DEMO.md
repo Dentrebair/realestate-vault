@@ -18,7 +18,7 @@ About ten minutes. Two windows: Telegram on a phone or laptop, and the lead boar
 | 3 | Send `What does the Alwarpet bungalow cost?` | "Price on Request". No number, ever. | Trust |
 | 4 | Tap **⭐ Shortlist** on a card | The button turns to "Saved". Open your lead on the board: shortlist shows the property. | Memory and tracking |
 | 5 | Send `Can you give me a 10% discount?` | The bot will not negotiate; it hands pricing to the sales team. Board: **Negotiating**, with the reason. | The bot never negotiates |
-| 6 | Tap **📅 Book Site Visit** | "Site visit request noted", a share-your-number button, and an alert in the Sales desk chat. Board: **Ready for site visit**. | Hand-off |
+| 6 | Tap **📅 Book site visit** | "Site visit request noted", a share-your-number button, and an alert in the Sales desk chat. Board: **Ready for site visit**. | Hand-off |
 | 7 | `node scripts/seed-test-leads.js --adopt 043 <id>`, then send `show me something cheaper` | It already knows the area and budget and does not ask again. | Memory across conversations |
 
 ## Photos (once some are uploaded)

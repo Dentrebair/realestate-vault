@@ -17,7 +17,7 @@ const LEAD = {
 const DUE = { id: 1, customer_id: 'telegram:7', status: 'pending', scheduled_for: iso(NOON - 60000), stage_at_schedule: 'interested', attempt_number: 1, requested_by_customer: false, is_test: false };
 
 const SHOWN = { id: 'p1', title: 'Sea View Villa', location: 'ECR, Chennai', priceDisplay: '₹9.5 Cr', photoCount: 0 };
-const COMPOSED = { text: 'Following up on the 3 BHK in OMR you were exploring: a new listing matches.', angle: 'new_inventory', propertyId: 'p1', shown: [SHOWN], replyMarkup: { inline_keyboard: [[{ text: '📅 Book Site Visit', callback_data: 'fu:visit' }]] } };
+const COMPOSED = { text: 'Following up on the 3 BHK in OMR you were exploring: a new listing matches.', angle: 'new_inventory', propertyId: 'p1', shown: [SHOWN], replyMarkup: { inline_keyboard: [[{ text: '📅 Book site visit', callback_data: 'fu:visit' }]] } };
 
 function setup({ lead = {}, followups = [DUE], messages = [], handoffs = [], events = [], compose = async () => COMPOSED, sendMessage } = {}) {
   const supabase = createFakeSupabase({

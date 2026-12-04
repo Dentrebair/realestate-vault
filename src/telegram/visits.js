@@ -82,13 +82,13 @@ export async function completeVisit(ctx, deps, { lead, found, propertyId, prefer
   if (error) throw error;
 
   if (!earlier.length) {
-    await setStage(supabase, customerId, 'site_visit_ready', { actor: 'button', propertyId, reason: 'tapped Book Site Visit' });
+    await setStage(supabase, customerId, 'site_visit_ready', { actor: 'button', propertyId, reason: 'tapped Book site visit' });
     await recordEvent(supabase, customerId, 'site_visit_requested', { toStage: 'site_visit_ready', propertyId, ...(when ? { payload: { preferred: when } } : {}) });
   }
   await setBotState(supabase, customerId, { pendingVisit: null });
 
   const confirmation = when
-    ? `✅ Site visit request noted for ${found.view.title}.\nYou asked for ${when}. Our team will confirm it here shortly.`
+    ? `Site visit request noted for ${found.view.title}.\nYou asked for ${when}. Our team will confirm it here shortly.`
     : visitRecorded(found.view.title, config.businessHours);
   await say(ctx, deps, customerId, confirmation, { visit: propertyId });
 

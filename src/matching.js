@@ -140,7 +140,7 @@ export function findMatches(rows, filters = {}) {
   return result;
 }
 
-// ---- per-property checks ------------------------------------------------------------------
+// Per-property checks
 
 function annotate(row, c) {
   const meta = row.metadata ?? {};
@@ -252,7 +252,7 @@ function compareKnownPrice(a, b) {
   return (a.price ?? Infinity) - (b.price ?? Infinity);
 }
 
-// ---- how each result is described ---------------------------------------------------------
+// How each result is described
 
 function differencesOf(a, c) {
   const out = [];

@@ -32,7 +32,7 @@ export function visitAlert(lead, view) {
   ].filter(Boolean);
 
   const lines = [
-    `${lead.isTest ? '[TEST] ' : ''}🔔 <b>Site visit requested</b>`,
+    `${lead.isTest ? '[TEST] ' : ''}📅 <b>Site visit requested</b>`,
     who.join(' · '),
     lead.phone ? `📞 ${esc(lead.phone)}` : '📞 No number shared yet',
     budget ? `Budget: ${esc(budget)}` : null,

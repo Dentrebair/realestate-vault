@@ -35,14 +35,14 @@ export function consentPrompt(config) {
     `Before we start: ${config.businessName} keeps what you tell this assistant (your name and username, what you are looking for, properties you shortlist, and your messages) ` +
     `so our sales team can follow up. It is deleted after ${describePeriod(config.leadRetentionHours)} without contact, and you can delete it any time with /forget.\n\n` +
     `Tap "I agree" to continue, or read the full notice first.`;
-  const keyboard = new InlineKeyboard().text('✅ I agree', 'action:consent:yes').row().text('📄 Read the privacy notice', 'action:privacy');
+  const keyboard = new InlineKeyboard().text('I agree', 'action:consent:yes').row().text('Read the privacy notice', 'action:privacy');
   return { text, keyboard };
 }
 
 export const FORGET_ASK =
   'This deletes your profile, your shortlist, your saved messages and anything you asked us that we could not answer. It cannot be undone. Delete everything?';
 
-export const forgetKeyboard = () => new InlineKeyboard().text('🗑 Yes, delete everything', 'action:forget:yes').text('Cancel', 'action:forget:no');
+export const forgetKeyboard = () => new InlineKeyboard().text('Yes, delete everything', 'action:forget:yes').text('Cancel', 'action:forget:no');
 
 export const FORGOTTEN =
   'Done. Everything we held about you has been deleted. If you message me again I will treat you as new and ask for your agreement first.';

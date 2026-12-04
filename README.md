@@ -13,7 +13,7 @@ the plan and decisions in [docs/SPRINT_PLAN.md](docs/SPRINT_PLAN.md), and the de
   ("1 bedroom fewer", "₹1.8 Cr over your budget", "about 4 km from OMR"). Sold and reserved listings are never shown.
 - **Track the pipeline.** Every lead has a stage: initiated, interested, negotiating, site visit ready, closed, or
   not interested. The bot moves leads forward as they act; the sales team can correct any stage.
-- **Hand over hot leads.** Tapping Book Site Visit alerts the Sales desk on Telegram.
+- **Hand over hot leads.** Tapping Book site visit alerts the Sales desk on Telegram.
 - **Lead board.** A web page for staff with leads in stage columns, each lead's history, and a list of what customers
   asked for that the inventory could not meet.
 

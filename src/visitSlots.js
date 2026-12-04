@@ -82,7 +82,7 @@ export function slotFits(rules, date, time, { now = new Date(), timeZone = 'Asia
   return windowsOn(rules, date).some((w) => time >= w.from && time < w.to);
 }
 
-// ---- storage ----------------------------------------------------------------------------------
+// Storage
 
 const toAvailability = (row) => ({ propertyId: row.property_id, mode: row.mode, rules: row.rules ?? [], note: row.note ?? null, updatedAt: row.updated_at ?? null });
 

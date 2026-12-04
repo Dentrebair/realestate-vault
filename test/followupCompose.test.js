@@ -214,7 +214,7 @@ test('a property with photos is followed up with its pictures, one a day, and a 
   assert.equal(first.angle, 'photo_71');
   assert.match(first.photo, /p04\/a\.jpg$/);
   assert.match(first.text.split('\n\n')[1], /High-Rise 2BHK Apartment near Tech Parks/);
-  assert.deepEqual(buttons(first), ['action:visit:p04', 'action:gal:p04', 'action:fu_later', 'action:fu_stop'], 'a View Gallery button when there is more to see');
+  assert.deepEqual(buttons(first), ['action:visit:p04', 'action:gal:p04', 'action:fu_later', 'action:fu_stop'], 'a View gallery button when there is more to see');
   // two pictures, then a text fact
   s.supabase.tables.lead_followups.push(sentBefore(first.angle, first.propertyId, first.text, 24));
   const second = await s.compose({ id: 51, customer_id: ID, attempt_number: 2 });

@@ -353,7 +353,7 @@ test('the 21st message in an hour is refused; long messages are refused', async 
 
 // ---- buttons --------------------------------------------------------------------------------
 
-test('Book Site Visit: sets site_visit_ready, records the property, alerts the Sales desk once', async () => {
+test('Book site visit: sets site_visit_ready, records the property, alerts the Sales desk once', async () => {
   const h = harness();
   await seedLead(h, { budgetMax: L(70), preferredLocations: ['OMR'], urgency: 'this month' });
 
@@ -726,7 +726,7 @@ test('the arrows swap the photo in place, keep the caption, and wrap around', as
   assert.equal(h.sent('answerCallbackQuery').length, 3);
 });
 
-test('View Gallery under a follow-up sends all the pictures together, then a way to book a visit', async () => {
+test('View gallery under a follow-up sends all the pictures together, then a way to book a visit', async () => {
   const h = harness({ tables: { property_photos: photoRows('p04', 4) } });
   await seedLead(h, {});
   await h.send(tap('action:gal:p04', USER, { caption: 'c', reply_markup: { inline_keyboard: [[]] } }));
@@ -867,7 +867,7 @@ test('talk of photos is removed when nothing in play has any', async () => {
 
 test('"tap the card" is removed, because the card itself is not tappable', () => {
   assert.equal(withoutCardTapping('I found one 1BHK. Tap the card to see details. Want a site visit?'), 'I found one 1BHK. Want a site visit?');
-  assert.equal(withoutCardTapping('Tap Book Site Visit under the card to request a visit.'), 'Tap Book Site Visit under the card to request a visit.');
+  assert.equal(withoutCardTapping('Tap Book site visit under the card to request a visit.'), 'Tap Book site visit under the card to request a visit.');
   assert.equal(withoutCardTapping('Listings have images in their cards, tap a card to view them.'), '');
 });
 
@@ -1450,7 +1450,7 @@ test('an amount the team gave may be repeated by the assistant and is not blocke
   assert.match(h.toUser().at(-1).text, /₹58 L/);
 });
 
-test('tapping Book Site Visit again alerts the team if the first alert never arrived, and only says "already" if it did', async () => {
+test('tapping Book site visit again alerts the team if the first alert never arrived, and only says "already" if it did', async () => {
   // The first request was recorded but the team was never told (for example no Sales desk chat was set).
   const missed = harness();
   await seedLead(missed, {}, 'site_visit_ready');
@@ -1922,18 +1922,18 @@ test('if follow-ups cannot be recorded (the table is missing), the customer is s
 
 // ---- follow-ups: the buttons ------------------------------------------------------------------
 
-test('a follow-up carries Book Site Visit (for its property), Remind Me Later, and Not Looking Anymore', () => {
+test('a follow-up carries Book site visit (for its property), Remind me later, and Not looking anymore', () => {
   const withProperty = followupKeyboard({ propertyId: 'p04' }).inline_keyboard.flat();
   assert.deepEqual(withProperty.map((b) => [b.text, b.callback_data]), [
-    ['📅 Book Site Visit', 'action:visit:p04'],
-    ['⏰ Remind Me Later', 'action:fu_later'],
-    ['❌ Not Looking Anymore', 'action:fu_stop']
+    ['📅 Book site visit', 'action:visit:p04'],
+    ['Remind me later', 'action:fu_later'],
+    ['Not looking anymore', 'action:fu_stop']
   ]);
   // with no property to visit there is nothing to book, but there are still two buttons
   assert.deepEqual(followupKeyboard({}).inline_keyboard.flat().map((b) => b.callback_data), ['action:fu_later', 'action:fu_stop']);
 });
 
-test('Remind Me Later moves the next follow-up 48 hours out, confirms it, and never calls the model', async () => {
+test('Remind me later moves the next follow-up 48 hours out, confirms it, and never calls the model', async () => {
   const h = await followupHarness();
   await h.send(tap('action:fu_later'));
 
@@ -1947,7 +1947,7 @@ test('Remind Me Later moves the next follow-up 48 hours out, confirms it, and ne
   assert.equal(h.sent('answerCallbackQuery').length, 1, 'the button stops spinning');
 });
 
-test('Not Looking Anymore stops follow-ups, moves the lead to not interested, and confirms', async () => {
+test('Not looking anymore stops follow-ups, moves the lead to not interested, and confirms', async () => {
   const h = await followupHarness();
   await h.send(tap('action:fu_stop'));
 
@@ -1968,7 +1968,7 @@ test('any other tap is the customer being active: the waiting follow-up is repla
   assert.equal(h.leadRow().followup_unanswered, 0);
 });
 
-test('with follow-ups off, a stale Remind Me Later does nothing, but a stale Not Looking Anymore still stops them', async () => {
+test('with follow-ups off, a stale Remind me later does nothing, but a stale Not looking anymore still stops them', async () => {
   const h = await followupHarness({ config: { followupConsentVersion: undefined } });
   await h.send(tap('action:fu_later'));
   assert.equal(h.followupRows().find((r) => r.id === 901).status, 'pending', 'untouched');
@@ -2437,7 +2437,7 @@ test('someone who has left is answered as usual', async () => {
   assert.equal(h.followupRows().length, 0);
 });
 
-test('Remind Me Later does not bring a slow lead back, and a lead whose sequence ended is told follow-ups are off, not left in silence', async () => {
+test('Remind me later does not bring a slow lead back, and a lead whose sequence ended is told follow-ups are off, not left in silence', async () => {
   const slow = await followupHarness({ lead: { followup_state: 'dormant', followup_unanswered: 5 } });
   await slow.send(tap('action:fu_later'));
   assert.equal(slow.leadRow().followup_state, 'dormant', 'still slow');

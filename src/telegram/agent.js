@@ -376,7 +376,7 @@ async function rememberSearch({ supabase, lead, criteria: c }) {
   await upsertLeadMemory(supabase, patch, { actor: 'system' });
 }
 
-// ---- search tool ---------------------------------------------------------------------------
+// Search tool
 
 async function searchTool({ input, supabase, api, chatId, lead, state }) {
   const given = withoutNulls(input);
@@ -489,7 +489,7 @@ export function moneyHint(text) {
   return `${head}- Budget: ${parts.join(', ')}. The units are clear; do not ask about them.`;
 }
 
-// ---- checks on what the model says ----------------------------------------------------------
+// Checks on what the model says
 
 const AMOUNT =
   /(?:₹|rs\.?\s*)\s*\d[\d,]*(?:\.\d+)?\s*(?:crores?|cr|lakhs?|lacs?|l)?\b|\b\d[\d,]*(?:\.\d+)?\s*(?:crores?|cr|lakhs?|lacs?)\b/gi;

@@ -1,0 +1,35 @@
+:root {
+  /* Follows the system setting; the board's theme button pins one with data-theme. */
+  color-scheme: light dark;
+  --space-3xs: 2px; --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px; --space-3xl: 96px; --space-4xl: 144px;
+  --text-xs: 0.75rem; --text-sm: 0.8125rem; --text-md: 0.9375rem; --text-lg: 1.0625rem; --text-xl: 1.25rem; --text-2xl: 1.5rem; --text-3xl: 1.75rem;
+  --text-display-s: 1.25rem; --text-display: 1.5rem; --text-section: 1.0625rem; --text-title: 0.9375rem; --text-lead: 0.9375rem;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1); --ease-in: cubic-bezier(0.7, 0, 0.84, 0); --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-long: 420ms;
+  --container: 1440px; --gutter: 32px; --gap-columns: 24px; --section-gap-s: 64px; --section-gap: 96px; --section-gap-l: 120px;
+  --z-base: 1; --z-raised: 10; --z-dropdown: 100; --z-sticky: 200; --z-sticky-nav: 300; --z-modal: 400; --z-toast: 500; --z-tooltip: 600;
+
+  /* Cool greys tinted toward the accent's hue. Light: panels a step lighter than the page. Dark: panels a step lighter too. */
+  --color-paper: light-dark(oklch(97.6% 0.003 260), oklch(16.5% 0.008 260));
+  --color-paper-2: light-dark(oklch(95.4% 0.004 260), oklch(25% 0.009 260));
+  --color-paper-3: light-dark(oklch(92.6% 0.005 260), oklch(29% 0.01 260));
+  --color-surface: light-dark(oklch(99.6% 0.002 260), oklch(20.5% 0.009 260));
+  --color-ink: light-dark(oklch(21% 0.012 260), oklch(95% 0.004 260));
+  --color-ink-2: light-dark(oklch(37% 0.012 260), oklch(84% 0.008 260));
+  --color-muted: light-dark(oklch(50% 0.012 260), oklch(72% 0.012 260));
+  --color-rule: light-dark(oklch(91.5% 0.005 260), oklch(29% 0.01 260));
+  --color-rule-2: light-dark(oklch(86% 0.006 260), oklch(37% 0.012 260));
+  --color-field: light-dark(oklch(66% 0.01 260), oklch(58% 0.012 260));
+  --color-accent: light-dark(oklch(51% 0.16 262), oklch(76% 0.12 262));
+  --color-accent-ink: light-dark(oklch(98.5% 0.004 262), oklch(18% 0.02 262));
+  --color-focus: light-dark(oklch(55% 0.19 262), oklch(74% 0.14 262));
+  --color-error: light-dark(oklch(53% 0.19 27), oklch(72% 0.15 27));
+  --color-success: light-dark(oklch(52% 0.12 150), oklch(72% 0.12 150));
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif; --font-body: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --radius-card: 12px; --radius-input: 8px; --radius-pill: 999px; --rule-hair: 1px; --rule-heavy: 3px;
+  --shadow-card: 0 1px 2px light-dark(oklch(20% 0.01 260 / 0.05), oklch(0% 0 0 / 0.4));
+  --shadow-panel: -12px 0 32px light-dark(oklch(20% 0.01 260 / 0.12), oklch(0% 0 0 / 0.5));
+  --tracking-display: -0.02em; --display-weight: 600;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }

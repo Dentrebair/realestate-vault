@@ -74,7 +74,7 @@ test('the timer is not started while follow-ups are off, and stops when told to'
   stop();
 });
 
-test('a customer who only ever taps Remind Me Later is not followed up for ever: the sequence still ends after 12', async () => {
+test('a customer who only ever taps Remind me later is not followed up for ever: the sequence still ends after 12', async () => {
   const supabase = createFakeSupabase({ properties: [], visit_availability: [], lead_followups: [] });
   await upsertLeadMemory(supabase, { customerId: ID, displayName: 'Asha', preferredLocations: ['OMR'], propertyCategories: ['residential'] }, { actor: 'system' });
   Object.assign(supabase.tables.customer_leads[0], { lead_stage: 'interested', followup_state: 'active', followup_consent_version: 'f1', followup_unanswered: 0, created_at: '2026-10-01T05:00:00.000Z' });
@@ -91,7 +91,7 @@ test('a customer who only ever taps Remind Me Later is not followed up for ever:
     now = Date.parse(due.scheduled_for) + 1000;
     const before = sentTo.length;
     await runFollowups({ supabase, api, config, now: new Date(now), compose });
-    // each time one arrives, they tap Remind Me Later
+    // each time one arrives, they tap Remind me later
     if (sentTo.length > before) {
       await recordCustomerTurn({ supabase, customerId: ID, intent: { type: 'time', at: new Date(now + 48 * 3600000).toISOString() }, now: new Date(now + 5000), config, engaged: false });
     }

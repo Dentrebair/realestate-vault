@@ -75,7 +75,7 @@ export function startFollowupTurn({ supabase, config, now = () => new Date(), cu
     return false;
   };
 
-  // The Remind Me Later button: the next follow-up moves out by a fixed time, with no model involved.
+  // The Remind me later button: the next follow-up moves out by a fixed time, with no model involved.
   turn.later = async (ctx) => {
     if (!enabled) return { text: NO_LONGER_AVAILABLE };
     const at = new Date(now().getTime() + config.followupLaterHours * 3600000);
@@ -91,11 +91,11 @@ export function startFollowupTurn({ supabase, config, now = () => new Date(), cu
     return { text: 'Reminder set' };
   };
 
-  // The Not Looking Anymore button. It always works, even if follow-ups were switched off after the message was sent.
+  // The Not looking anymore button. It always works, even if follow-ups were switched off after the message was sent.
   turn.stop = async (ctx) => {
     const result = await turn.record({ type: 'opt_out' });
     if (!result.optedOut) return { text: 'Something went wrong. Please try again.' };
-    await setStage(supabase, customerId, 'not_interested', { actor: 'button', reason: 'tapped Not Looking Anymore' }).catch((error) => log('stage_failed', { customerId, error: error.message }, 'error'));
+    await setStage(supabase, customerId, 'not_interested', { actor: 'button', reason: 'tapped Not looking anymore' }).catch((error) => log('stage_failed', { customerId, error: error.message }, 'error'));
     await ctx.reply(FOLLOWUP_OPTED_OUT);
     await saveMessage(supabase, customerId, 'assistant', FOLLOWUP_OPTED_OUT).catch(() => {});
     return { text: 'Follow-ups stopped' };

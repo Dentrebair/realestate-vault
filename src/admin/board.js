@@ -69,9 +69,21 @@ function toCard(row, next = new Map()) {
     source: row.source,
     isTest: row.is_test,
     followup: { state: followupStatusOf(row), next: next.get(row.customer_id) ?? null },
+    requirement: requirementParts(row),
     lastContactedAt: row.last_contacted_at,
     updatedAt: row.updated_at
   };
+}
+
+// The same facts as requirementSummary, kept apart so the board can set each in its own column.
+export function requirementParts(row) {
+  const what = [row.bedrooms && `${row.bedrooms} BHK`, row.property_categories?.length && row.property_categories.join(', ')].filter(Boolean).join(' ');
+  const where = row.preferred_locations?.length ? row.preferred_locations.join(', ') : null;
+  let budget = null;
+  if (row.budget_min && row.budget_max) budget = `${formatInr(row.budget_min)} to ${formatInr(row.budget_max)}`;
+  else if (row.budget_max) budget = `up to ${formatInr(row.budget_max)}`;
+  else if (row.budget_min) budget = `from ${formatInr(row.budget_min)}`;
+  return { what: what || null, where, budget };
 }
 
 export function requirementSummary(row) {

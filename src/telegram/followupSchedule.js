@@ -62,7 +62,7 @@ const eligible = (lead, config) => whyBlocked(lead, config) === null;
 
 // intent says what the customer asked for about timing: { type: 'none' }, { type: 'time', at }, { type: 'ambiguous' } or { type: 'opt_out' }.
 // Returns what the bot must do next: `clarify` means ask what time suits, `optedOut` means confirm that messages have stopped.
-// `engaged` is false for Remind Me Later: that is postponing, not taking an interest, so it moves the next follow-up and changes
+// `engaged` is false for Remind me later: that is postponing, not taking an interest, so it moves the next follow-up and changes
 // nothing else (the count of unanswered follow-ups, a slow lead's state, which follow-up counts as answered).
 export async function recordCustomerTurn({ supabase, customerId, intent = { type: 'none' }, now, config, engaged = true }) {
   const lead = await loadLead(supabase, customerId);

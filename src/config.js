@@ -55,7 +55,7 @@ const configSchema = z.object({
   followupAllowTestLeads: z.boolean().default(false),
   // An ordinary follow-up more than this many hours overdue (the bot was down) is pushed one interval on instead of sent late.
   followupStaleHours: z.coerce.number().positive().default(72),
-  // Remind Me Later pushes the next follow-up this many hours out.
+  // Remind me later pushes the next follow-up this many hours out.
   followupLaterHours: z.coerce.number().positive().default(48),
   followupDormantAfter: z.coerce.number().int().positive().default(14),
   followupDormantDays: z.coerce.number().positive().default(7),

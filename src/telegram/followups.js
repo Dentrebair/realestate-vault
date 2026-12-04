@@ -90,7 +90,7 @@ export async function runFollowups({ supabase, api, config, now = new Date(), co
 
     const next = await scheduleAfterNudge({ supabase, customerId: followup.customer_id, now, config });
     if (next.becameDormant) {
-      await notifySales(api, config.salesDeskChatId, `${lead.is_test ? '[TEST] ' : ''}😴 <b>Lead gone quiet</b>\n${esc(lead.display_name ?? 'Unknown')} · ${esc(lead.customer_id)}\n${config.followupDormantAfter} follow-ups in a row went unanswered. They now get one every ${config.followupDormantDays} days.`);
+      await notifySales(api, config.salesDeskChatId, `${lead.is_test ? '[TEST] ' : ''}<b>Lead gone quiet</b>\n${esc(lead.display_name ?? 'Unknown')} · ${esc(lead.customer_id)}\n${config.followupDormantAfter} follow-ups in a row went unanswered. They now get one every ${config.followupDormantDays} days.`);
     }
   }
   return result;

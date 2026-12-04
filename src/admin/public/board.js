@@ -68,7 +68,21 @@
     if (message) setTimeout(() => { if (box.textContent === message) box.hidden = true; }, bad ? 9000 : 4000);
   }
 
-  // ---- sign in -------------------------------------------------------------------------------
+  // A list that never loaded keeps saying so: its "Loading…" line becomes the error, with a way to try again.
+  function loadFailed(ids, message, retry) {
+    for (const id of ids) {
+      const line = $(id).querySelector('.loading');
+      if (!line) continue;
+      line.classList.replace('loading', 'failed');
+      line.replaceChildren(`Could not load this: ${message}.`, el('button', { type: 'button', text: 'Try again', onclick: () => {
+        line.classList.replace('failed', 'loading');
+        line.textContent = 'Loading…';
+        retry();
+      } }));
+    }
+  }
+
+  // Sign in
 
   function showLogin() {
     clearInterval(state.timer);
@@ -101,12 +115,25 @@
     showLogin();
   });
 
+  // Light or dark. The button pins a choice; with none saved the board follows the system setting.
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const isDark = () => (document.documentElement.dataset.theme ?? (systemDark.matches ? 'dark' : 'light')) === 'dark';
+  const showTheme = () => $('theme').setAttribute('aria-pressed', String(isDark()));
+  $('theme').addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('board-theme', next); } catch { /* storage blocked: the choice lasts this visit */ }
+    showTheme();
+  });
+  systemDark.addEventListener('change', showTheme);
+  showTheme();
+
   $('show-tests').addEventListener('change', (event) => {
     state.showTests = event.target.checked;
     if (state.view === 'knowledge') loadKnowledge(); else if (state.view === 'requests') loadRequests(); else if (state.view === 'followups') loadFollowups(); else refresh();
   });
 
-  // ---- board ---------------------------------------------------------------------------------
+  // Board
 
   function start() {
     $('login').hidden = true;
@@ -114,9 +141,10 @@
     $('who').textContent = `${state.me.email} (${state.me.role})`;
     $('tab-audit').hidden = state.me.role !== 'admin';
     $('tab-requests').hidden = state.me.role !== 'admin';
+    // Read the link first: setView closes any open panel and clears the hash, so the panel opens after it.
     const linked = /^#lead=(.+)$/.exec(location.hash);
-    if (linked) openDrawer(decodeURIComponent(linked[1]));
     setView(state.view);
+    if (linked) openDrawer(decodeURIComponent(linked[1]));
     refreshGapCount();
     refreshRequestCount();
     clearInterval(state.ticker);
@@ -139,53 +167,94 @@
       renderDemand(demand);
       if (state.openId && !$('drawer').hidden) loadDetail(state.openId, { quiet: true });
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not refresh: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not refresh: ${e.message}`, true); loadFailed(['board', 'demand-list'], e.message, refresh); }
     }
   }
 
-  function renderBoard(board) {
-    $('totals').textContent = `${board.total} lead${board.total === 1 ? '' : 's'}`;
-    const columns = board.columns.map((column) =>
-      el('section', { class: 'column', style: `--stage: var(--${column.stage})`, 'aria-label': column.label },
-        el('h2', {}, column.label, el('span', { class: 'count', text: String(column.count) })),
-        column.leads.length
-          ? el('div', { class: 'cards' }, column.leads.map(renderCard))
-          : el('p', { class: 'empty', text: 'No leads' })
-      )
-    );
-    $('board').replaceChildren(...columns);
+  // The strip runs in pipeline order; the ledger below puts the stages that want a call first.
+  const ATTENTION = ['site_visit_ready', 'negotiating', 'interested', 'initiated', 'closed', 'not_interested'];
+  const linkedStage = new URLSearchParams(location.search).get('stage');
+  state.stage = STAGES.includes(linkedStage) ? linkedStage : null;
+
+  function setStage(stage) {
+    state.stage = stage;
+    const query = stage ? `?stage=${stage}` : '';
+    history.replaceState(null, '', `${location.pathname}${query}${location.hash}`);
+    if (state.board) renderBoard(state.board);
   }
 
-  function renderCard(lead) {
-    return el('button', { class: 'card', type: 'button', onclick: () => openDrawer(lead.id) },
-      el('span', { class: 'card-name' },
-        lead.name,
-        lead.isTest && el('span', { class: 'badge test', text: 'TEST' }),
-        lead.handle && el('span', { class: 'card-handle', text: `@${lead.handle}` })),
-      el('span', { class: 'card-summary', text: lead.summary }),
-      el('span', { class: 'card-meta' },
-        lead.shortlistCount > 0 && el('span', { text: `⭐ ${lead.shortlistCount} saved` }),
-        lead.hasPhone && el('span', { text: '📞 number shared' }),
-        lead.source && el('span', { text: `from ${lead.source}` }),
-        el('span', { text: timeAgo(lead.lastContactedAt) })),
-      lead.followup && lead.followup.state !== 'not_agreed' && el('span', { class: 'card-follow' },
-        el('span', { class: `badge follow ${lead.followup.state}`, text: FOLLOWUP_LABELS[lead.followup.state] }),
-        ['on', 'dormant'].includes(lead.followup.state) && lead.followup.next && el('span', { class: 'muted', text: ` next ${istTime(lead.followup.next)}` })));
+  function renderBoard(board) {
+    state.board = board;
+    $('totals').textContent = `${board.total} lead${board.total === 1 ? '' : 's'}`;
+    const cell = (stage, label, count) => el('button', {
+      class: `strip-cell s-${stage ?? 'all'}`, type: 'button', 'aria-pressed': String(state.stage === stage),
+      style: `--share: ${board.total ? count / board.total : 0}`,
+      onclick: () => setStage(state.stage === stage ? null : stage)
+    },
+      el('span', { class: 'strip-label', text: label }),
+      el('span', { class: 'strip-count', text: String(count) }),
+      el('span', { class: 'strip-share', 'aria-hidden': 'true' }));
+    $('stage-strip').replaceChildren(
+      cell(null, 'All leads', board.total),
+      ...board.columns.map((column) => cell(column.stage, column.label, column.count)));
+
+    const byStage = Object.fromEntries(board.columns.map((c) => [c.stage, c]));
+    const shown = ATTENTION.filter((stage) => byStage[stage] && (state.stage ? stage === state.stage : byStage[stage].count > 0));
+    const groups = shown.map((stage) => {
+      const column = byStage[stage];
+      const more = column.count - column.leads.length;
+      return el('section', { class: `group s-${stage}`, 'aria-label': column.label },
+        el('header', { class: 'group-head' },
+          el('h2', {}, el('span', { class: 'stage-pill', text: column.label })),
+          el('span', { class: 'group-count', text: `${column.count} lead${column.count === 1 ? '' : 's'}` })),
+        column.leads.length
+          ? el('div', { class: 'rows' },
+              el('div', { class: 'rows-head', 'aria-hidden': 'true' },
+                el('span', { text: 'Lead' }), el('span', { text: 'Looking for' }), el('span', { text: 'Budget' }),
+                el('span', { text: 'Signals' }), el('span', { text: 'Last contact' })),
+              column.leads.map(renderRow))
+          : el('p', { class: 'empty', text: 'No leads at this stage.' }),
+        more > 0 && el('p', { class: 'empty', text: `${more} older lead${more === 1 ? '' : 's'} not shown.` }));
+    });
+    $('board').replaceChildren(
+      ...(groups.length ? groups : [el('p', { class: 'empty', text: 'No leads yet. They appear here when someone starts a chat with the bot.' })]));
+  }
+
+  function renderRow(lead) {
+    const want = lead.requirement ?? {};
+    const follow = lead.followup && lead.followup.state !== 'not_agreed' ? lead.followup : null;
+    return el('button', { class: 'row', type: 'button', onclick: () => openDrawer(lead.id) },
+      el('span', { class: 'row-lead' },
+        el('span', { class: 'row-name' }, lead.name, lead.isTest && el('span', { class: 'badge test', text: 'Test' })),
+        lead.handle && el('span', { class: 'row-handle', text: `@${lead.handle}` })),
+      el('span', { class: 'row-want' },
+        want.what || want.where
+          ? [want.what && el('span', { class: 'row-what', text: want.what }), want.where && el('span', { class: 'row-where', text: want.where })]
+          : el('span', { class: 'row-none', text: 'No requirements yet' })),
+      el('span', { class: 'row-budget', text: want.budget ?? '' }),
+      el('span', { class: 'row-signals' },
+        lead.shortlistCount > 0 && el('span', { text: `${lead.shortlistCount} saved` }),
+        lead.hasPhone && el('span', { text: 'Number shared' }),
+        lead.source && el('span', { text: `From ${lead.source}` }),
+        follow && el('span', { class: `badge follow ${follow.state}`, text: FOLLOWUP_LABELS[follow.state] }),
+        follow && ['on', 'dormant'].includes(follow.state) && follow.next && el('span', { class: 'row-next', text: `Next ${istTime(follow.next)}` })),
+      el('span', { class: 'row-when', text: timeAgo(lead.lastContactedAt) }));
   }
 
   function renderDemand(demand) {
     const list = $('demand-list');
     if (!demand.items.length) {
-      list.replaceChildren(el('li', {}, el('span', { class: 'muted', text: 'Nothing yet. Every search so far found an exact match.' })));
+      list.replaceChildren(el('li', { class: 'demand-none' }, el('span', { class: 'muted', text: 'Nothing yet. Every search so far found an exact match.' })));
       return;
     }
     list.replaceChildren(...demand.items.map((item) =>
       el('li', {},
         el('span', { text: item.request }),
-        el('span', { class: 'muted', text: `${item.count} search${item.count === 1 ? '' : 'es'} · ${item.customers} customer${item.customers === 1 ? '' : 's'}` }))));
+        el('span', { class: 'demand-count', text: `${item.count} search${item.count === 1 ? '' : 'es'}` }),
+        el('span', { class: 'demand-count', text: `${item.customers} customer${item.customers === 1 ? '' : 's'}` }))));
   }
 
-  // ---- one lead ------------------------------------------------------------------------------
+  // One lead
 
   function openDrawer(id) {
     state.openId = id;
@@ -199,7 +268,7 @@
   function closeDrawer() {
     state.openId = null;
     state.openListing = null;
-    if (location.hash) history.replaceState(null, '', location.pathname);
+    if (location.hash) history.replaceState(null, '', `${location.pathname}${location.search}`);
     $('drawer').hidden = true;
     $('scrim').hidden = true;
   }
@@ -244,9 +313,9 @@
     $('drawer').replaceChildren(...[
       el('div', { class: 'drawer-head' },
         el('div', {},
-          el('h1', {}, lead.name, ' ', lead.isTest && el('span', { class: 'badge test', text: 'TEST' })),
+          el('h1', {}, lead.name, ' ', lead.isTest && el('span', { class: 'badge test', text: 'Test' })),
           el('p', { class: 'muted', text: [lead.handle && `@${lead.handle}`, lead.id].filter(Boolean).join(' · ') }),
-          el('p', {}, el('span', { class: 'badge stage', style: `--stage: var(--${lead.stage})`, text: LABELS[lead.stage] }))),
+          el('p', {}, el('span', { class: `badge stage s-${lead.stage}`, text: LABELS[lead.stage] }))),
         el('button', { type: 'button', onclick: closeDrawer, 'aria-label': 'Close', text: 'Close' })),
 
       el('section', { class: 'box move' },
@@ -335,7 +404,7 @@
       f.recent.length ? el('div', {},
         el('h4', { text: 'Recent' }),
         el('ol', { class: 'timeline' }, f.recent.map((r) => el('li', {},
-          el('span', { text: r.reason === 'postponed' ? 'Postponed, they tapped Remind Me Later' : `${SEND_STATUS[r.status] ?? r.status}${r.angle ? `, about ${angleLabel(r.angle)}` : ''}${r.answered ? ', answered' : ''}${r.reason && r.status !== 'dispatched' ? ` (${r.reason.replace(/_/g, ' ')})` : ''}` }),
+          el('span', { text: r.reason === 'postponed' ? 'Postponed, they tapped Remind me later' : `${SEND_STATUS[r.status] ?? r.status}${r.angle ? `, about ${angleLabel(r.angle)}` : ''}${r.answered ? ', answered' : ''}${r.reason && r.status !== 'dispatched' ? ` (${r.reason.replace(/_/g, ' ')})` : ''}` }),
           r.text && el('span', { class: 'preview-text muted', text: r.text }),
           el('span', { class: 'when', text: istTime(r.at) }))))) : null);
   }
@@ -363,7 +432,7 @@
   }
 
 
-  // ---- requests the bot passed to the team ----------------------------------------------------
+  // Requests the bot passed to the team
 
   const REQUEST_STATUS = { open: 'Needs the team', waiting_customer: 'Waiting for the customer', resolved: 'Resolved' };
   const openThreads = new Set();
@@ -390,7 +459,7 @@
       if (!force && document.activeElement?.closest?.('#request-list')) return;
       renderRequests(requests);
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not load requests: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not load requests: ${e.message}`, true); loadFailed(['request-list'], e.message, () => loadRequests({ force: true })); }
     }
   }
 
@@ -473,7 +542,7 @@
             el('span', { class: 'badge kind', text: r.kindLabel }),
             el('a', { href: `#lead=${encodeURIComponent(r.customerId)}`, text: r.customerName, onclick: () => { setView('leads'); setTimeout(() => openDrawer(r.customerId), 200); } }),
             r.customerHandle && el('span', { class: 'muted', text: `@${r.customerHandle}` }),
-            r.isTest && el('span', { class: 'badge test', text: 'TEST' })),
+            r.isTest && el('span', { class: 'badge test', text: 'Test' })),
           el('span', {}, el('span', { class: `req-status ${r.status}`, text: REQUEST_STATUS[r.status] ?? r.status }), el('span', { class: 'muted', text: ` · #${r.id} · ${timeAgo(r.createdAt)}` }))),
         el('p', { class: 'gap-quote', text: r.summary }),
         r.propertyTitle && el('p', { class: 'muted', text: `About: ${r.propertyTitle}` }),
@@ -483,14 +552,14 @@
     }) : [el('p', { class: 'muted', text: 'Nothing here. Requests appear when a customer asks to visit, asks for a call back, makes an offer, or asks something the assistant cannot answer.' })]));
   }
 
-  // ---- the Follow-ups tab ----------------------------------------------------------------------------------------
+  // The Follow-ups tab
 
   async function loadFollowups() {
     try {
       state.followups = (await api(`/followups?tests=${state.showTests ? '1' : '0'}`)).rows;
       renderFollowupGrid();
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not load follow-ups: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not load follow-ups: ${e.message}`, true); loadFailed(['followup-table'], e.message, loadFollowups); }
     }
   }
 
@@ -522,8 +591,8 @@
     const head = GRID_COLUMNS.map((c) => el('th', { scope: 'col', 'aria-sort': c.key === key ? (dir === 1 ? 'ascending' : 'descending') : 'none' },
       el('button', { type: 'button', class: 'sort', onclick: () => { state.followSort = { key: c.key, dir: c.key === key ? -dir : 1 }; renderFollowupGrid(); }, text: c.label + (c.key === key ? (dir === 1 ? ' ▲' : ' ▼') : '') })));
     const body = rows.map((r) => el('tr', { class: 'grid-row', tabindex: '0', onclick: () => openDrawer(r.id), onkeydown: (event) => { if (event.key === 'Enter') openDrawer(r.id); } },
-      el('td', {}, r.name, r.isTest && el('span', { class: 'badge test', text: 'TEST' }), el('br'), el('span', { class: 'muted', text: [r.handle && `@${r.handle}`, r.id].filter(Boolean).join(' · ') })),
-      el('td', {}, el('span', { class: 'badge stage', style: `--stage: var(--${r.stage})`, text: LABELS[r.stage] })),
+      el('td', {}, r.name, r.isTest && el('span', { class: 'badge test', text: 'Test' }), el('br'), el('span', { class: 'muted', text: [r.handle && `@${r.handle}`, r.id].filter(Boolean).join(' · ') })),
+      el('td', {}, el('span', { class: `badge stage s-${r.stage}`, text: LABELS[r.stage] })),
       el('td', {}, el('span', { class: `badge follow ${r.state}`, text: FOLLOWUP_LABELS[r.state] })),
       el('td', { text: String(r.sent) }),
       el('td', { text: String(r.answered) }),
@@ -532,7 +601,7 @@
     $('followup-table').replaceChildren(el('thead', {}, el('tr', {}, head)), el('tbody', {}, rows.length ? body : [el('tr', {}, el('td', { colspan: String(GRID_COLUMNS.length), class: 'muted', text: 'No leads match.' }))]));
   }
 
-  // ---- listings and their photos ----------------------------------------------------------------
+  // Listings and their photos
 
   function setView(view) {
     state.view = view;
@@ -571,7 +640,7 @@
       state.listings = (await api('/properties')).properties;
       renderListings();
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not load listings: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not load listings: ${e.message}`, true); loadFailed(['listing-list'], e.message, loadListings); }
     }
   }
 
@@ -613,7 +682,7 @@
     }
   }
 
-  // ---- site visit times for a listing -------------------------------------------------------------------
+  // Site visit times for a listing
   const VISIT_LABELS = { unset: 'Visits: team arranges', closed: 'Visits: not open', open: 'Visits: set times' };
   const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
@@ -683,7 +752,7 @@
 
     const box = el('section', { class: 'box', id: 'visit-box' },
       el('h3', { text: 'Site visits' }),
-      el('p', { class: 'muted', text: 'When a customer taps Book Site Visit, the bot asks for a date and time and only accepts one inside these windows. If nothing is set, the request goes straight to the team.' }),
+      el('p', { class: 'muted', text: 'When a customer taps Book site visit, the bot asks for a date and time and only accepts one inside these windows. If nothing is set, the request goes straight to the team.' }),
       mode, editor,
       mode.value === 'open' && data.preview?.length ? el('div', {}, el('p', { class: 'muted', text: 'Customers are offered, from today:' }), preview) : null,
       isAdmin ? el('p', {}, el('button', { type: 'button', onclick: save, text: 'Save visit times' })) : el('p', { class: 'muted', text: 'Your account can view these but not change them.' }));
@@ -691,7 +760,7 @@
     sync();
   }
 
-  // ---- details staff add to a listing ----------------------------------------------------------------------
+  // Details staff add to a listing
   // What the assistant can tell customers beyond the listing text: room sizes, garden, pets, water, security.
   async function loadDetailsPanel(id) {
     try {
@@ -854,7 +923,7 @@
           ? el('div', { class: 'photo-grid' }, photos.map((photo, index) =>
               el('div', { class: 'photo' },
                 el('img', { src: photo.url, alt: `Photo ${index + 1} of ${data.property.title}`, loading: 'lazy' }),
-                index === 0 && el('span', { class: 'badge stage cover', style: '--stage: var(--site_visit_ready)', text: 'Cover' }),
+                index === 0 && el('span', { class: 'badge cover', text: 'Cover' }),
                 isAdmin && el('div', { class: 'photo-tools' },
                   el('button', { type: 'button', 'aria-label': 'Move earlier', disabled: index === 0, onclick: () => reorder(index, index - 1), text: '◀' }),
                   el('button', { type: 'button', 'aria-label': 'Delete photo', onclick: () => remove(photo), text: '✕' }),
@@ -863,7 +932,7 @@
     ].filter(Boolean));
   }
 
-  // ---- knowledge: what we could not answer, and the answers owners approve -----------------------------
+  // Knowledge: what we could not answer, and the answers owners approve
 
   const KIND_LABELS = { listing_detail: 'About a property', area_info: 'About an area', policy: 'About what we can do', other: 'Other question' };
 
@@ -875,7 +944,7 @@
       renderEntries(entries.entries);
       setGapCount(gaps.gaps.length);
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not load knowledge: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not load knowledge: ${e.message}`, true); loadFailed(['gap-list', 'entry-list'], e.message, loadKnowledge); }
     }
   }
 
@@ -917,7 +986,7 @@
           el('span', { class: 'gap-title' },
             el('span', { class: 'badge kind', text: KIND_LABELS[g.kind] ?? g.kind }),
             g.topicLabel ?? 'Other question',
-            g.isTest && el('span', { class: 'badge test', text: 'TEST' })),
+            g.isTest && el('span', { class: 'badge test', text: 'Test' })),
           el('span', { class: 'muted', text: `asked ${g.times} time${g.times === 1 ? '' : 's'} by ${g.customers} customer${g.customers === 1 ? '' : 's'} · ${timeAgo(g.lastAskedAt)}` })),
         el('p', { class: 'gap-quote', text: g.question }),
         el('p', { class: 'muted', text: scopeText(g) }),
@@ -959,7 +1028,7 @@
     }) : [el('p', { class: 'muted', text: 'No approved answers yet.' })]));
   }
 
-  // ---- access log (admins) -----------------------------------------------------------------------
+  // Access log (admins)
 
   async function loadAudit() {
     try {
@@ -972,11 +1041,11 @@
             el('p', { class: 'muted', text: [e.sawPhone && 'phone number', e.sawConversation && 'conversation'].filter(Boolean).join(' and ') + ' shown' })))
         : [el('p', { class: 'muted', text: 'Nobody has opened a private detail yet.' })]));
     } catch (e) {
-      if (e.message !== 'signed out') notice(`Could not load the access log: ${e.message}`, true);
+      if (e.message !== 'signed out') { notice(`Could not load the access log: ${e.message}`, true); loadFailed(['audit-list'], e.message, loadAudit); }
     }
   }
 
-  // ---- first load ----------------------------------------------------------------------------
+  // First load
 
   (async () => {
     try {

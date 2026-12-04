@@ -266,7 +266,7 @@ test('a lead whose sequence ended after many follow-ups with no reply starts aga
 
 // ---- postponing is not engaging ------------------------------------------------------------------------------------
 
-test('postponing (Remind Me Later) moves the next follow-up but changes nothing else: the count, the slow state and "answered" are left alone', async () => {
+test('postponing (Remind me later) moves the next follow-up but changes nothing else: the count, the slow state and "answered" are left alone', async () => {
   const sent = (id, hoursAgo) => ({ id, customer_id: 'telegram:7', status: 'dispatched', executed_at: iso(NOON - hoursAgo * 3600000), scheduled_for: iso(NOON - hoursAgo * 3600000), attempt_number: 1, answered_at: null });
   const s = setup({ lead: { followup_state: 'dormant', followup_unanswered: 4 }, followups: [sent(901, 24), { ...OLD, id: 902 }] });
   const result = await s.turn({ type: 'time', at: iso(NOON + 48 * 3600000) }, NOON, { engaged: false });

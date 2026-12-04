@@ -112,13 +112,13 @@ export async function answerFromData({ text, lead, supabase, config: given = app
   const focus = lead.botState?.focus ?? null;
   const t = String(text ?? '');
 
-  // ---- questions about our data or our business ----
+  // Questions about our data or our business
   if (asksAboutPhotos(t)) {
     const found = shown.length ? await loadPhotos(supabase, shown.map((p) => p.id)).catch(() => new Map()) : new Map();
     return { reply: shown.length ? photosAnswer(shown.map((p) => ({ title: p.title, count: found.get(p.id)?.length ?? 0 }))) : PHOTOS_GENERAL };
   }
 
-  // ---- we only sell: no search, no cards ----
+  // We only sell: no search, no cards
   // Either the model or the keyword rule is enough: the rule has no false alarms on record, and it catches "PG near ...".
   if (wantsRental(t) || (route && route.label === 'rental')) {
     // A listing can have "Rental" in its name ("Multi-Family Rental House"). Naming it is not asking to rent.
@@ -126,7 +126,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
     if (!named) return { reply: ONLY_SALES };
   }
 
-  // ---- an offer on a property in play ("can i get for 54L"): not a search, and not a price we can agree ----
+  // An offer on a property in play ("can i get for 54L"): not a search, and not a price we can agree
   const offer = intent ? intent.offer : isPriceOffer(t, shown) ? offeredAmount(t) : null;
   const negotiating = intent ? intent.negotiating : isNegotiation(t);
   // What the message is about. The model's label decides when there is one; the keyword rules decide when there is not.
@@ -157,7 +157,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
     }
   }
 
-  // ---- "what is the price of X": answer it, naming the listing, and show it if it is not already on screen ----
+  // "what is the price of X": answer it, naming the listing, and show it if it is not already on screen
   if (says('price_question', asksPrice) && !negotiating) {
     const named = await findByName(supabase, t, config.propertiesTable).catch(() => null);
     let row = named;
@@ -243,7 +243,7 @@ export async function answerFromData({ text, lead, supabase, config: given = app
     return { reply: `I cannot say which is better, because it depends on what matters to you. Here is how they compare:\n${lines.join('\n')}\n\nTell me what matters most, such as budget, area or size, and I will narrow it down.` };
   }
 
-  // ---- questions we may or may not be able to answer ----
+  // Questions we may or may not be able to answer
   // Asking for a call or a person is routed by the model when it recognises it; the keyword rule is the fallback.
   const topic = (route?.label === 'topic' && route.topic === 'contact' ? TOPICS.find((x) => x.key === 'contact') : null) ?? topicOf(t);
   if (!topic) return null;

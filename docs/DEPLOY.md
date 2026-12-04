@@ -59,7 +59,7 @@ are turned on without a token).
 1. `https://<your-domain>/health` returns `ok: true`, `supabaseConfigured: true`, `telegramConfigured: true`, and `commit`, the first 7 characters of the commit that is running. Compare it with `git log --oneline -1` to be sure the latest code is live.
 2. In Telegram, `/start` on a fresh account asks for agreement; tap **I agree**; ask for `3BHK in OMR under 1.5 crore`.
 3. `https://<your-domain>/admin/`: sign in, find the lead, move its stage, open **Listings** and **Knowledge**.
-4. Tap **Book Site Visit** and confirm the alert reaches the Sales desk chat.
+4. Tap **Book site visit** and confirm the alert reaches the Sales desk chat.
 
 ## Checks that run by themselves
 

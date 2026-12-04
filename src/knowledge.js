@@ -93,7 +93,7 @@ export async function relevantEntries(supabase, { text, propertyIds = [], areas 
     .map((x) => x.entry);
 }
 
-// ---- for the lead board --------------------------------------------------------------------
+// For the lead board
 
 // Open gaps, the same question about the same thing grouped together, most asked first.
 export async function listGapGroups(supabase, { status = 'open', includeTests = true } = {}) {

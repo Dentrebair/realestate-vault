@@ -4,7 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lead board</title>
+  <meta name="description" content="The sales team's view of every lead from the Telegram assistant, by stage.">
+  <link rel="preload" href="fonts/geist-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="board.css">
+  <script src="theme.js"></script>
 </head>
 <body>
   <section id="login" class="login" hidden>
@@ -18,9 +21,9 @@
     </form>
   </section>
 
-  <main id="app" hidden>
+  <div id="app" hidden>
     <header class="top">
-      <div>
+      <div class="brand">
         <h1>Lead board</h1>
         <p class="muted" id="totals"></p>
       </div>
@@ -35,18 +38,21 @@
       <div class="top-right">
         <label class="toggle" id="tests-toggle"><input id="show-tests" type="checkbox" checked> Show test leads</label>
         <span id="who" class="who"></span>
+        <button id="theme" class="theme-toggle" type="button" aria-pressed="false">Dark mode</button>
         <button id="logout" type="button">Sign out</button>
       </div>
     </header>
 
+    <main>
     <div id="notice" class="notice" role="status" hidden></div>
     <div id="leads-view">
-      <div id="board" class="board" aria-label="Leads by stage"></div>
+      <div id="stage-strip" class="strip" role="group" aria-label="Show one stage"></div>
+      <div id="board" class="ledger" aria-label="Leads by stage"><p class="empty loading">Loading leads…</p></div>
 
       <section class="demand">
         <h2>Asked for, but not fully available</h2>
         <p class="muted">Searches that found no exact match. This is demand the inventory could not meet.</p>
-        <ol id="demand-list" class="demand-list"></ol>
+        <ol id="demand-list" class="demand-list"><li class="demand-none empty loading">Loading searches…</li></ol>
       </section>
     </div>
 
@@ -71,7 +77,7 @@
         </div>
       </div>
       <p id="followup-summary" class="muted" role="status"></p>
-      <div class="grid-wrap"><table id="followup-table" class="grid"></table></div>
+      <div class="grid-wrap"><table id="followup-table" class="grid"><tbody><tr><td class="empty loading">Loading follow-ups…</td></tr></tbody></table></div>
     </section>
 
     <section id="listings-view" class="listings" hidden>
@@ -82,7 +88,7 @@
         </div>
         <input id="listing-search" type="search" placeholder="Search listings" aria-label="Search listings">
       </div>
-      <div id="listing-list" class="listing-list"></div>
+      <div id="listing-list" class="listing-list"><p class="empty loading">Loading listings…</p></div>
     </section>
 
     <section id="requests-view" class="listings" hidden>
@@ -94,32 +100,33 @@
         <label class="toggle">Show <select id="request-filter" aria-label="Which requests"><option value="open">Open</option><option value="resolved">Resolved</option><option value="all">All</option></select></label>
       </div>
       <p id="request-summary" class="muted" role="status"></p>
-      <div id="request-list" class="gap-list"></div>
+      <div id="request-list" class="gap-list"><p class="empty loading">Loading requests…</p></div>
     </section>
 
     <section id="knowledge-view" class="listings" hidden>
       <div class="listings-head">
         <div>
           <h2>Knowledge</h2>
-          <p class="muted">When the assistant has to say "I do not have that", the question lands here with the customer's request. Write the answer once and every customer who asks next gets it.</p>
+          <p class="muted">When the assistant has to say “I do not have that”, the question lands here with the customer’s request. Write the answer once and every customer who asks next gets it.</p>
         </div>
       </div>
       <h3 class="section-title">Needs an answer</h3>
-      <div id="gap-list" class="gap-list"></div>
+      <div id="gap-list" class="gap-list"><p class="empty loading">Loading questions…</p></div>
       <h3 class="section-title">Approved answers</h3>
-      <div id="entry-list" class="gap-list"></div>
+      <div id="entry-list" class="gap-list"><p class="empty loading">Loading answers…</p></div>
     </section>
 
     <section id="audit-view" class="listings" hidden>
       <div class="listings-head">
         <div>
           <h2>Access log</h2>
-          <p class="muted">Each time a staff member opens a customer's phone number or conversation, it is recorded here. Opening the same lead again within 30 minutes counts once.</p>
+          <p class="muted">Each time a staff member opens a customer’s phone number or conversation, it is recorded here. Opening the same lead again within 30 minutes counts once.</p>
         </div>
       </div>
-      <div id="audit-list" class="gap-list"></div>
+      <div id="audit-list" class="gap-list"><p class="empty loading">Loading the access log…</p></div>
     </section>
-  </main>
+    </main>
+  </div>
 
   <div id="scrim" class="scrim" hidden></div>
   <aside id="drawer" class="drawer" aria-label="Lead details" hidden></aside>

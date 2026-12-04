@@ -22,7 +22,7 @@ Everything else is Phase 2. The prototype runs on test leads only.
 | 3 | Ask the price of the Alwarpet bungalow. Bot says "Price on Request" and never guesses | Trust |
 | 4 | Tap ⭐ Shortlist. The lead board moves the Lead to **interested** | Stage tracking |
 | 5 | "Can you give a 10% discount?" Bot hands pricing to the sales team. Board shows **negotiating** | The bot never negotiates |
-| 6 | Tap 📅 Book Site Visit. The Sales desk group gets an alert; board shows **site visit ready** | Hand-off |
+| 6 | Tap 📅 Book site visit. The Sales desk group gets an alert; board shows **site visit ready** | Hand-off |
 | 7 | Chat as test lead 043 ("show me something cheaper"). Bot already knows the area and budget | Memory |
 
 ## What the prototype includes and leaves out
@@ -31,7 +31,7 @@ Everything else is Phase 2. The prototype runs on test leads only.
 |---|---|
 | Natural-language search with micro-market aliases, budget units, bedroom rules | Semantic (pgvector) search |
 | Matches plus labelled recommendations | New-listing alerts to Leads |
-| Code-rendered property cards with Shortlist and Book Site Visit buttons | Listing photos |
+| Code-rendered property cards with Shortlist and Book site visit buttons | Listing photos |
 | Stage pipeline, stage history, lead board with manual stage change | Sales relay / Telegram Business Mode |
 | Conversation memory and saved requirements | Database inbox, alert retries, load and failure testing |
 | Sales desk alert on site visit | Legal review, privacy commands, retention jobs |
@@ -114,7 +114,7 @@ Status: built and verified on 2026-10-01 on a laptop. Railway deploy moved to af
 - [x] `/start` with category quick-pick buttons and a one-line "indicative" notice; creates the Lead at `initiated`; records a campaign code from a deep link. Also `/help`, `/saved`, `/reset`.
 - [x] AI layer (`ai` v7 + `@ai-sdk/openai`, `gpt-5-mini`, reasoning effort minimal): `search_properties`, `get_property`, `save_requirements`, `request_site_visit`. Customer id is bound by code.
 - [x] Lead hydration, last 20 messages from `chat_messages`, and what was last shown, so "the second one" works.
-- [x] Cards built in code: Match cards, Close option cards with differences, Shortlist and Book Site Visit buttons, Show more.
+- [x] Cards built in code: Match cards, Close option cards with differences, Shortlist and Book site visit buttons, Show more.
 - [x] Button taps run without the model: re-check the property, update the stage, record the event, answer the callback.
 - [x] Sales desk alert on site visit, to `SALES_DESK_CHAT_ID` (your own Telegram account for the demo), marked sent on success.
 - [x] Share-my-number button after a visit request; only the customer's own number is accepted.
@@ -296,7 +296,7 @@ Status: built 2026-10-07. Needs `sql/008_visit_availability.sql`; without it eve
 
 Each listing has one of three visit settings, set by an admin in the Listings tab (Site visits panel):
 
-| Setting | What the customer sees after tapping Book Site Visit |
+| Setting | What the customer sees after tapping Book site visit |
 |---|---|
 | Not set (default) | The request goes straight to the team, who arrange a time. |
 | Not open yet | "Site visits for X are not open yet", the team is told the customer is interested, no visit stage. |
@@ -319,7 +319,7 @@ A review of everything built, against the live database and the real model.
 - A failed lookup of which request a team reply belongs to made the reply fall through as a customer message. The team is now told it did not work.
 - Refusals about loans, tax, brochures and videos no longer also raise a team request ("ask a bank" and "passed to our team" contradicted each other).
 - The grounding audit did not know about the handoff, so it flagged "passed to our team" as invented (9 of 41). It does now (38 of 41).
-- A repeat Book Site Visit tap said "already asked" even when the team had never been alerted. It now alerts them.
+- A repeat Book site visit tap said "already asked" even when the team had never been alerted. It now alerts them.
 
 **Also fixed since:** asking to book a visit with nothing on screen now asks which property (or says there is nothing to book yet after a search with no results). "Site visit" no longer reads as a search for a plot of land.
 

@@ -98,7 +98,7 @@ async function save(ctx, deps, propertyId) {
   const lead = await ensureLead(supabase, ctx.from, { config: deps.config });
   await addToShortlist(supabase, lead.customerId, propertyId);
   await swapKeyboard(ctx, propertyId, true);
-  return { text: 'Saved to your shortlist ⭐' };
+  return { text: 'Saved to your shortlist' };
 }
 
 async function unsave(ctx, deps, propertyId) {
@@ -157,7 +157,7 @@ async function browse(ctx, deps, category) {
 }
 
 // Steps through a property's photos by swapping the picture in place. The caption, with its formatting, is reused.
-// The whole set of pictures for a property, from the Follow-up's View Gallery button.
+// The whole set of pictures for a property, from the Follow-up's View gallery button.
 async function fullGallery(ctx, deps, propertyId) {
   const photos = (await loadPhotos(deps.supabase, [propertyId])).get(propertyId) ?? [];
   if (!photos.length) return { text: 'No photos to show.' };
@@ -165,7 +165,7 @@ async function fullGallery(ctx, deps, propertyId) {
   const media = photos.slice(0, 10).map((p) => ({ type: 'photo', media: p.url }));
   if (media.length > 1) await deps.api.sendMediaGroup(chatId, media);
   else await deps.api.sendPhoto(chatId, media[0].media);
-  await deps.api.sendMessage(chatId, 'Would you like to see it in person?', { reply_markup: new InlineKeyboard().text('📅 Book Site Visit', `action:visit:${propertyId}`) });
+  await deps.api.sendMessage(chatId, 'Would you like to see it in person?', { reply_markup: new InlineKeyboard().text('📅 Book site visit', `action:visit:${propertyId}`) });
   return {};
 }
 
